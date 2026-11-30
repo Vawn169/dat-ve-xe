@@ -1,3 +1,5 @@
+import { resolveCities } from '../common/cities';
+import { BOOKING_CUTOFF_MINUTES, pickupDeadline, tripDeadline } from '../common/booking-cutoff';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma, TripSeatStatus, TripStatus } from '@prisma/client';
 import { AppException, ErrorCode, notFound } from '../common/errors';
@@ -142,19 +144,29 @@ export class CatalogService {
    * Tìm chuyến theo điểm đi/đến (không phân biệt hoa thường) và ngày theo giờ Việt Nam, có lọc và sắp xếp (F05, F06).
    * availableSeats chỉ trừ ghế đã bán/khóa, chưa trừ ghế đang được giữ tạm trong Redis.
    */
+  /** Danh sách tên thành phố có trong các tuyến đang chạy (để so khớp không dấu, tên gọi khác) */
+  private async routeCities() {
+    const rows = await this.prisma.route.findMany({ where: { isActive: true }, select: { originCity: true, destinationCity: true } });
+    return { origins: [...new Set(rows.map((r) => r.originCity))], dests: [...new Set(rows.map((r) => r.destinationCity))] };
+  }
+
   async searchTrips(q: SearchTripsDto) {
     const { start, end } = vnDayRange(q.date);
     const now = new Date();
+    const cities = await this.routeCities();
+    const fromCities = resolveCities(q.from, cities.origins);
+    const toCities = resolveCities(q.to, cities.dests);
     const trips = await this.prisma.trip.findMany({
       where: {
         status: TripStatus.SCHEDULED,
-        departAt: { gte: start > now ? start : now, lt: end },
+        // lấy rộng hơn rồi lọc theo hạn chót của điểm đón cuối (xe còn đón dọc đường sau giờ xuất bến)
+        departAt: { gte: start, lt: end },
         basePrice: { gte: q.priceMin, lte: q.priceMax },
         bus: q.busType ? { busType: q.busType } : undefined,
         route: {
           isActive: true,
-          originCity: { contains: q.from.trim(), mode: 'insensitive' },
-          destinationCity: { contains: q.to.trim(), mode: 'insensitive' },
+          originCity: { in: fromCities },
+          destinationCity: { in: toCities },
         },
       },
       include: {
@@ -178,6 +190,7 @@ export class CatalogService {
     const seatTotals = new Map(buses.map((b) => [b.id, b.layout._count.seats]));
 
     const list = trips
+      .filter((t) => tripDeadline(t.departAt, t.route.stops) > now)
       .filter((t) => {
         const hour = (t.departAt.getUTCHours() + 7) % 24; // Việt Nam UTC+7, không đổi giờ theo mùa
         return (q.hourFrom === undefined || hour >= q.hourFrom) && (q.hourTo === undefined || hour <= q.hourTo);
@@ -198,7 +211,9 @@ export class CatalogService {
           operatorLogo: t.route.operator.logoUrl,
           photos: t.bus.photos,
           totalSeats: seatTotals.get(t.busId) ?? t._count.tripSeats,
-          pickups: t.route.stops.filter((s) => s.type !== 'DROPOFF').map(stop),
+          pickups: t.route.stops.filter((s) => s.type !== 'DROPOFF').map((s) => ({ ...stop(s), open: pickupDeadline(t.departAt, s.offsetMinutes) > now })),
+          bookingDeadline: tripDeadline(t.departAt, t.route.stops),
+          cutoffMinutes: BOOKING_CUTOFF_MINUTES,
           dropoffs: t.route.stops.filter((s) => s.type !== 'PICKUP').map(stop),
           originCity: t.route.originCity,
           destinationCity: t.route.destinationCity,
@@ -227,7 +242,7 @@ export class CatalogService {
       },
     });
     if (!trip) throw notFound('chuyến');
-    return trip;
+    return { ...trip, bookingCutoffMinutes: BOOKING_CUTOFF_MINUTES };
   }
 
   /** Đánh giá gần đây của tuyến (F20) */

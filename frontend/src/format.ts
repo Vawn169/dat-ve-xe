@@ -60,3 +60,9 @@ export const fmtDateTime = (iso: string) =>
 /** "21/11/2026" theo giờ Việt Nam */
 export const fmtDay = (iso: string) =>
   new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: TZ }).format(new Date(iso));
+
+/** Ngày (theo giờ Việt Nam) của một thời điểm, dạng YYYY-MM-DD */
+export const vnYmd = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(iso));
+/** Số ngày chênh giữa 2 thời điểm theo lịch Việt Nam (chuyến qua đêm đến ngày hôm sau = 1) */
+export const dayShift = (fromIso: string, toIso: string) =>
+  Math.round((Date.parse(`${vnYmd(toIso)}T00:00:00Z`) - Date.parse(`${vnYmd(fromIso)}T00:00:00Z`)) / 86_400_000);

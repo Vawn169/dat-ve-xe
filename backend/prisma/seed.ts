@@ -125,21 +125,21 @@ async function main() {
   const P = StopType.PICKUP;
   const D = StopType.DROPOFF;
   const dalat = await route('TP. Hồ Chí Minh', 'Đà Lạt', 420, 300, [
-    { name: 'Văn phòng Quận 1 (mẫu)', address: 'Quận 1, TP. Hồ Chí Minh', type: P, orderNo: 1, offsetMinutes: 0, lat: 10.7769, lng: 106.7009 },
-    { name: 'Điểm đón Thủ Đức (mẫu)', address: 'TP. Thủ Đức, TP. Hồ Chí Minh', type: P, orderNo: 2, offsetMinutes: 40, lat: 10.8494, lng: 106.7537 },
-    { name: 'Văn phòng trung tâm Đà Lạt (mẫu)', address: 'Phường 1, Đà Lạt', type: D, orderNo: 3, offsetMinutes: 420, lat: 11.9404, lng: 108.4583 },
+    { name: 'Văn phòng Quận 1', address: 'Quận 1, TP. Hồ Chí Minh', type: P, orderNo: 1, offsetMinutes: 0, lat: 10.7769, lng: 106.7009 },
+    { name: 'Điểm đón Thủ Đức', address: 'TP. Thủ Đức, TP. Hồ Chí Minh', type: P, orderNo: 2, offsetMinutes: 40, lat: 10.8494, lng: 106.7537 },
+    { name: 'Văn phòng trung tâm Đà Lạt', address: 'Phường 1, Đà Lạt', type: D, orderNo: 3, offsetMinutes: 420, lat: 11.9404, lng: 108.4583 },
   ]);
   const cantho = await route('TP. Hồ Chí Minh', 'Cần Thơ', 210, 170, [
-    { name: 'Văn phòng Quận 5 (mẫu)', address: 'Quận 5, TP. Hồ Chí Minh', type: P, orderNo: 1, offsetMinutes: 0, lat: 10.754, lng: 106.6634 },
-    { name: 'Văn phòng Ninh Kiều (mẫu)', address: 'Ninh Kiều, Cần Thơ', type: D, orderNo: 2, offsetMinutes: 210, lat: 10.0341, lng: 105.788 },
+    { name: 'Văn phòng Quận 5', address: 'Quận 5, TP. Hồ Chí Minh', type: P, orderNo: 1, offsetMinutes: 0, lat: 10.754, lng: 106.6634 },
+    { name: 'Văn phòng Ninh Kiều', address: 'Ninh Kiều, Cần Thơ', type: D, orderNo: 2, offsetMinutes: 210, lat: 10.0341, lng: 105.788 },
   ]);
   const nhatrang = await route('TP. Hồ Chí Minh', 'Nha Trang', 540, 430, [
-    { name: 'Văn phòng Bình Thạnh (mẫu)', address: 'Bình Thạnh, TP. Hồ Chí Minh', type: P, orderNo: 1, offsetMinutes: 0, lat: 10.8106, lng: 106.7091 },
-    { name: 'Văn phòng Nha Trang (mẫu)', address: 'Lộc Thọ, Nha Trang', type: D, orderNo: 2, offsetMinutes: 540, lat: 12.2388, lng: 109.1967 },
+    { name: 'Văn phòng Bình Thạnh', address: 'Bình Thạnh, TP. Hồ Chí Minh', type: P, orderNo: 1, offsetMinutes: 0, lat: 10.8106, lng: 106.7091 },
+    { name: 'Văn phòng Nha Trang', address: 'Lộc Thọ, Nha Trang', type: D, orderNo: 2, offsetMinutes: 540, lat: 12.2388, lng: 109.1967 },
   ]);
   const sapa = await route('Hà Nội', 'Sa Pa', 330, 320, [
-    { name: 'Văn phòng Hoàn Kiếm (mẫu)', address: 'Hoàn Kiếm, Hà Nội', type: P, orderNo: 1, offsetMinutes: 0, lat: 21.0285, lng: 105.8542 },
-    { name: 'Văn phòng Sa Pa (mẫu)', address: 'Thị xã Sa Pa, Lào Cai', type: D, orderNo: 2, offsetMinutes: 330, lat: 22.3364, lng: 103.8438 },
+    { name: 'Văn phòng Hoàn Kiếm', address: 'Hoàn Kiếm, Hà Nội', type: P, orderNo: 1, offsetMinutes: 0, lat: 21.0285, lng: 105.8542 },
+    { name: 'Văn phòng Sa Pa', address: 'Thị xã Sa Pa, Lào Cai', type: D, orderNo: 2, offsetMinutes: 330, lat: 22.3364, lng: 103.8438 },
   ]);
 
   // Lịch chạy hằng ngày (F27) và tạo chuyến cho 14 ngày tới
@@ -270,37 +270,37 @@ async function main() {
       { name: 'Bến xe Miền Tây', address: 'Quận Bình Tân, TP. Hồ Chí Minh' },
       { name: 'Bến xe Miền Đông mới', address: 'TP. Thủ Đức, TP. Hồ Chí Minh' },
       { name: 'Ngã Tư Ga', address: 'Quận 12, TP. Hồ Chí Minh' },
-      { name: 'Văn phòng Quận 10 (mẫu)', address: 'Quận 10, TP. Hồ Chí Minh' },
-      { name: 'Văn phòng Quận 6 (mẫu)', address: 'Quận 6, TP. Hồ Chí Minh' },
+      { name: 'Văn phòng Quận 10', address: 'Quận 10, TP. Hồ Chí Minh' },
+      { name: 'Văn phòng Quận 6', address: 'Quận 6, TP. Hồ Chí Minh' },
       { name: 'Huyện Bình Chánh', address: 'Huyện Bình Chánh, TP. Hồ Chí Minh' },
     ],
     'Hà Nội': [
       { name: 'Bến xe Mỹ Đình', address: 'Quận Nam Từ Liêm, Hà Nội' },
       { name: 'Bến xe Giáp Bát', address: 'Quận Hoàng Mai, Hà Nội' },
-      { name: 'Văn phòng Hoàn Kiếm (mẫu)', address: 'Quận Hoàn Kiếm, Hà Nội' },
+      { name: 'Văn phòng Hoàn Kiếm', address: 'Quận Hoàn Kiếm, Hà Nội' },
       { name: 'Bến xe Nước Ngầm', address: 'Quận Hoàng Mai, Hà Nội' },
     ],
   };
   const DROP: Record<string, St[]> = {
     'Cần Thơ': [
       { name: 'Bến xe Cần Thơ', address: 'Quận Cái Răng, Cần Thơ' },
-      { name: 'Văn phòng Ninh Kiều (mẫu)', address: 'Quận Ninh Kiều, Cần Thơ' },
+      { name: 'Văn phòng Ninh Kiều', address: 'Quận Ninh Kiều, Cần Thơ' },
     ],
     'Đà Lạt': [
       { name: 'Bến xe Liên tỉnh Đà Lạt', address: 'Phường 3, Đà Lạt' },
-      { name: 'Văn phòng trung tâm Đà Lạt (mẫu)', address: 'Phường 1, Đà Lạt' },
+      { name: 'Văn phòng trung tâm Đà Lạt', address: 'Phường 1, Đà Lạt' },
     ],
     'Nha Trang': [
       { name: 'Bến xe phía Nam Nha Trang', address: 'Phường Vĩnh Trung, Nha Trang' },
-      { name: 'Văn phòng Lộc Thọ (mẫu)', address: 'Phường Lộc Thọ, Nha Trang' },
+      { name: 'Văn phòng Lộc Thọ', address: 'Phường Lộc Thọ, Nha Trang' },
     ],
     'Vũng Tàu': [
       { name: 'Bến xe Vũng Tàu', address: 'Phường 3, Vũng Tàu' },
-      { name: 'Văn phòng Bãi Sau (mẫu)', address: 'Phường Thắng Tam, Vũng Tàu' },
+      { name: 'Văn phòng Bãi Sau', address: 'Phường Thắng Tam, Vũng Tàu' },
     ],
     'Sa Pa': [
       { name: 'Bến xe Sa Pa', address: 'Thị xã Sa Pa, Lào Cai' },
-      { name: 'Văn phòng Sa Pa (mẫu)', address: 'Thị xã Sa Pa, Lào Cai' },
+      { name: 'Văn phòng Sa Pa', address: 'Thị xã Sa Pa, Lào Cai' },
     ],
     'Hải Phòng': [
       { name: 'Bến xe Niệm Nghĩa', address: 'Quận Lê Chân, Hải Phòng' },
@@ -397,8 +397,8 @@ async function main() {
 
   await prisma.coupon.createMany({
     data: [
-      { code: 'GIAM10', description: 'Giảm 10%, tối đa 50.000đ (mẫu)', percent: 10, maxDiscount: 50_000, validFrom: new Date(Date.now() - DAY), validTo: new Date(Date.now() + 60 * DAY) },
-      { code: 'CHAOBAN', description: 'Giảm 30.000đ cho đơn từ 200.000đ (mẫu)', amount: 30_000, minOrder: 200_000, usageLimit: 100, validFrom: new Date(Date.now() - DAY), validTo: new Date(Date.now() + 60 * DAY) },
+      { code: 'GIAM10', description: 'Giảm 10%, tối đa 50.000đ', percent: 10, maxDiscount: 50_000, validFrom: new Date(Date.now() - DAY), validTo: new Date(Date.now() + 60 * DAY) },
+      { code: 'CHAOBAN', description: 'Giảm 30.000đ cho đơn từ 200.000đ', amount: 30_000, minOrder: 200_000, usageLimit: 100, validFrom: new Date(Date.now() - DAY), validTo: new Date(Date.now() + 60 * DAY) },
       { code: 'HETHAN', description: 'Mã đã hết hạn để thử lỗi (mẫu)', percent: 20, validFrom: new Date(Date.now() - 30 * DAY), validTo: new Date(Date.now() - DAY) },
     ],
   });

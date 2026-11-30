@@ -56,3 +56,22 @@ export class SavedPassengerDto {
   @IsOptional() @IsEnum(Gender) gender?: Gender;
   @IsOptional() @IsInt() @Min(0) @Max(120) age?: number;
 }
+
+/** Đăng nhập bằng Google: ID token (credential) do Google Identity Services trả về */
+export class GoogleLoginDto {
+  @IsString() @Length(20, 4000) credential: string;
+}
+
+/** Đăng nhập bằng Facebook: access token do Facebook SDK trả về */
+export class FacebookLoginDto {
+  @IsString() @Length(20, 1000) accessToken: string;
+}
+
+export class RequestLoginCodeDto {
+  @IsEmail({}, { message: 'Email không hợp lệ' }) email: string;
+}
+
+export class LoginWithCodeDto {
+  @IsEmail({}, { message: 'Email không hợp lệ' }) email: string;
+  @Matches(/^\d{6}$/, { message: 'Mã gồm 6 chữ số' }) code: string;
+}

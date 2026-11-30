@@ -944,3 +944,43 @@ h1, h2, h3 { letter-spacing: -.01em; }
   .city-caption { margin-bottom: 12px; }
   .city-caption .cc-tag { font-size: 13px; flex-basis: 100%; }
 }
+
+/* ---- Sửa lỗi điện thoại: các quy tắc Stitch ở trên ghi đè @media cũ, nên khai báo lại ở cuối ---- */
+@media (max-width: 900px) {
+  .seat-panel { grid-template-columns: minmax(0, 1fr); }
+  .seat-right { position: static; }
+}
+@media (max-width: 720px) {
+  /* Thanh bước đặt vé: nhãn bước hiện tại không bị bẻ thành nhiều dòng */
+  .bsteps li { flex: 1 1 0; min-width: 0; }
+  .bsteps li.now { flex: 0 0 auto; }
+  .bsteps .bs-label { white-space: nowrap; }
+  .bsteps li:not(:last-child)::after { margin: 0 6px; min-width: 10px; }
+  /* Thông tin hành khách: ô họ tên chiếm cả dòng */
+  .pax-grid > :first-child { grid-column: 1 / -1; }
+  /* Bảng quản trị: cuộn ngang thay vì ép chữ thành cột hẹp */
+  .admin-main .ant-table table { min-width: 680px !important; }
+}
+.stop-closed { display: block; color: var(--danger); font-size: 12px; }
+
+/* ---- Nút ☰ và menu trượt cho điện thoại ---- */
+.menu-btn { display: none; background: none; border: 1px solid var(--line); border-radius: 10px; width: 40px; height: 40px; font-size: 18px; color: var(--text); cursor: pointer; flex: none; }
+.mobile-nav { display: grid; gap: 4px; }
+.mobile-nav a, .mobile-nav .link { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 10px; color: var(--text); text-decoration: none; font-size: 16px; font-weight: 500; background: none; border: 0; text-align: left; cursor: pointer; font-family: inherit; }
+.mobile-nav a.active { background: var(--primary-soft); color: var(--primary); }
+@media (max-width: 720px) { .menu-btn { display: inline-grid; place-items: center; } }
+.plus-day { font-size: 11px; font-weight: 700; color: var(--danger); margin-left: 3px; vertical-align: super; white-space: nowrap; }
+.pick-late { display: block; font-size: 12px; color: var(--danger); margin-top: 2px; line-height: 1.35; }
+.cancel-quote { display: grid; gap: 2px; font-size: 13px; }
+.cancel-quote .refund { color: var(--primary); }
+
+/* ---- Đăng nhập bằng Google / Facebook / mã qua email ---- */
+.social-login { display: grid; gap: 10px; margin-top: 14px; }
+.or-line { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+.or-line::before, .or-line::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.social-btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; transition: background .15s, border-color .15s; }
+.social-btn:hover { background: #f8fafc; border-color: #94a3b8; }
+.google-box { display: flex; justify-content: center; min-height: 44px; }
+.code-login .back-link { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+.code-login .resend { display: block; margin: 10px auto 0; }
+.code-input input { letter-spacing: 8px; font-size: 20px; font-weight: 700; }

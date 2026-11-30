@@ -46,7 +46,9 @@ export interface TripSummary {
   /** Ảnh xe, ảnh đầu là ảnh đại diện */
   photos: string[];
   totalSeats: number;
-  pickups: TripStopBrief[];
+  pickups: (TripStopBrief & { open?: boolean })[];
+  bookingDeadline?: string;
+  cutoffMinutes?: number;
   dropoffs: TripStopBrief[];
   originCity: string;
   destinationCity: string;
@@ -70,6 +72,8 @@ export interface TripDetail {
   status: string;
   route: { originCity: string; destinationCity: string; stops: Stop[]; operator: { name: string; hotline: string | null; logoUrl: string | null } };
   bus: { busType: string; plateNumber: string; amenities: string[]; photos: string[] };
+  /** Ngừng bán online trước giờ đón bao nhiêu phút */
+  bookingCutoffMinutes?: number;
 }
 
 export interface ReviewList {
@@ -116,6 +120,8 @@ export interface Booking {
   contactPhone: string;
   contactEmail?: string;
   canChange: boolean;
+  changeRule?: string;
+  cancelQuote?: { allowed: boolean; feePercent: number; fee: number; refund: number } | null;
   canReview: boolean;
   review: { rating: number; comment: string | null } | null;
   trip: {
@@ -125,6 +131,7 @@ export interface Booking {
     arriveAt: string;
     originCity: string;
     destinationCity: string;
+    operatorName?: string;
     busType: string;
     plateNumber: string;
     status: string;

@@ -88,7 +88,7 @@ export function MockPay() {
             <b>{booking ? `${booking.trip.originCity} → ${booking.trip.destinationCity}` : `Đơn ${code}`}</b>
             {booking && (
               <span>
-                {booking.trip.busType} · {booking.trip.plateNumber}
+                {booking.trip.operatorName ? `${booking.trip.operatorName} · ` : ""}{booking.trip.busType} · {booking.trip.plateNumber}
               </span>
             )}
           </header>

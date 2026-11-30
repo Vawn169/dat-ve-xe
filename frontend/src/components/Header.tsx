@@ -1,5 +1,6 @@
-import { CustomerServiceOutlined, DashboardOutlined, IdcardOutlined, LogoutOutlined, SearchOutlined, ShopOutlined, TagsOutlined, UserOutlined } from '@ant-design/icons';
-import { Dropdown } from 'antd';
+import { CustomerServiceOutlined, DashboardOutlined, FileSearchOutlined, IdcardOutlined, LogoutOutlined, MenuOutlined, SearchOutlined, ShopOutlined, TagsOutlined, UserOutlined } from '@ant-design/icons';
+import { Drawer, Dropdown } from 'antd';
+import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 
@@ -24,9 +25,45 @@ export function Header() {
   const { user, openLogin, logout } = useAuth();
   const nav = useNavigate();
   const staff = user?.role === 'STAFF' || user?.role === 'ADMIN';
+  const [menu, setMenu] = useState(false);
+  const go = (to: string) => {
+    setMenu(false);
+    nav(to);
+  };
+  // Menu cho điện thoại (thanh menu ngang bị ẩn ở màn hẹp)
+  const mobileLinks = [
+    { to: '/', icon: <SearchOutlined />, label: 'Vé xe khách' },
+    { to: '/ve-cua-toi', icon: <TagsOutlined />, label: 'Vé của tôi' },
+    { to: '/tra-cuu', icon: <FileSearchOutlined />, label: 'Tra cứu vé' },
+    { to: '/ho-tro', icon: <CustomerServiceOutlined />, label: 'Hỗ trợ' },
+    ...(user ? [{ to: '/tai-khoan', icon: <IdcardOutlined />, label: 'Tài khoản' }] : []),
+    ...(staff ? [{ to: '/nhan-vien', icon: <ShopOutlined />, label: 'Quầy nhân viên' }] : []),
+    ...(user?.role === 'ADMIN' ? [{ to: '/quan-tri', icon: <DashboardOutlined />, label: 'Trang quản trị' }] : []),
+  ];
   return (
     <header className="site-header">
       <div className="container header-inner">
+        <button className="menu-btn" aria-label="Mở menu" aria-expanded={menu} onClick={() => setMenu(true)}>
+          <MenuOutlined />
+        </button>
+        <Drawer open={menu} onClose={() => setMenu(false)} placement="left" width={280} title="Menu" className="mobile-menu">
+          <nav className="mobile-nav">
+            {mobileLinks.map((l) => (
+              <NavLink key={l.to} to={l.to} end={l.to === '/'} onClick={(e) => { e.preventDefault(); go(l.to); }}>
+                {l.icon} {l.label}
+              </NavLink>
+            ))}
+            {user ? (
+              <button className="link" onClick={() => { setMenu(false); logout(); nav('/'); }}>
+                <LogoutOutlined /> Đăng xuất
+              </button>
+            ) : (
+              <button className="link" onClick={() => { setMenu(false); openLogin(); }}>
+                <UserOutlined /> Đăng nhập / Đăng ký
+              </button>
+            )}
+          </nav>
+        </Drawer>
         <Logo />
         <nav className="main-nav">
           <NavLink to="/" end>

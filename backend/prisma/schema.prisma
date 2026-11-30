@@ -81,6 +81,9 @@ model User {
   email           String           @unique
   phone           String
   passwordHash    String           @map("password_hash")
+  /// Đăng nhập bằng Google / Facebook: id tài khoản bên đó (null nếu chưa liên kết)
+  googleId        String?          @unique @map("google_id")
+  facebookId      String?          @unique @map("facebook_id")
   role            Role             @default(CUSTOMER)
   isLocked        Boolean          @default(false) @map("is_locked")
   createdAt       DateTime         @default(now()) @map("created_at")
@@ -90,6 +93,7 @@ model User {
   chatSessions    ChatSession[]
   savedPassengers SavedPassenger[]
   passwordResets  PasswordReset[]
+  loginCodes      LoginCode[]
   reviews         Review[]
   supportRequests SupportRequest[] @relation("SupportUser")
   supportReplies  SupportRequest[] @relation("SupportRepliedBy")
@@ -370,6 +374,21 @@ model SavedPassenger {
 
   @@index([userId])
   @@map("saved_passengers")
+}
+
+/// Mã 6 số gửi qua email để đăng nhập không cần mật khẩu (có hạn, dùng 1 lần, giới hạn số lần nhập sai)
+model LoginCode {
+  id        Int       @id @default(autoincrement())
+  userId    Int       @map("user_id")
+  codeHash  String    @map("code_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  attempts  Int       @default(0)
+  createdAt DateTime  @default(now()) @map("created_at")
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("login_codes")
 }
 
 model PasswordReset {

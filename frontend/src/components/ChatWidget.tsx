@@ -47,6 +47,26 @@ export function ChatWidget() {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [msgs, open, askPhone]);
 
+  // Bấm ra ngoài khung chat hoặc nhấn Esc thì đóng, để khung chat không che nút trên trang (ví dụ "Tìm chuyến xe")
+  const boxRef = useRef<HTMLElement>(null);
+  const fabRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (boxRef.current?.contains(t) || fabRef.current?.contains(t)) return;
+      if ((t as Element).closest?.('.ant-select-dropdown, .ant-modal, .ant-message')) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
   const send = async (q: string) => {
     const m = q.trim();
     if (!m || busy) return;
@@ -93,7 +113,7 @@ export function ChatWidget() {
   return (
     <>
       {open && (
-        <section className="chat-box" aria-label="Trợ lý đặt vé">
+        <section className="chat-box" aria-label="Trợ lý đặt vé" ref={boxRef}>
           <header>
             <b>Trợ lý đặt vé</b>
             <button aria-label="Đóng" onClick={() => setOpen(false)}>
@@ -151,7 +171,7 @@ export function ChatWidget() {
           </footer>
         </section>
       )}
-      <button className="chat-fab" aria-label="Mở trợ lý đặt vé" onClick={() => setOpen((o) => !o)}>
+      <button ref={fabRef} className="chat-fab" aria-label="Mở trợ lý đặt vé" onClick={() => setOpen((o) => !o)}>
         <MessageOutlined />
       </button>
     </>

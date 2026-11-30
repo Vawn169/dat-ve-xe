@@ -15,9 +15,10 @@ import { Checkbox, Collapse, Empty, Image, Input, Radio, Rate, Skeleton, Slider,
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
+import { cityLabel } from '../cities';
 import { SearchBar } from '../components/SearchBar';
 import { SeatSelector } from '../components/SeatSelector';
-import { addDays, addMinutes, duration, fmtDate, fmtTime, fmtYmd, hourVN, mapsLink, money, vnToday } from '../format';
+import { addDays, addMinutes, dayShift, duration, fmtDate, fmtTime, fmtYmd, hourVN, mapsLink, money, vnToday } from '../format';
 import type { ReviewList, TripDetail, TripSummary } from '../types';
 
 /** Ảnh nền thành phố đến ở đầu trang kết quả (ảnh trong public/du-lich, nguồn ghi trong nguon-anh.json) */
@@ -49,7 +50,7 @@ const inSlot = (iso: string, slot: string) => {
 
 /** Nhóm loại xe để lọc nhanh */
 const CATEGORIES = [
-  { value: 'sleeper', label: 'Giường nằm', test: (t: string) => /giường nằm/i.test(t) },
+  { value: 'sleeper', label: 'Giường nằm', test: (t: string) => /giường/i.test(t) && !/cabin|phòng/i.test(t) }, // gồm cả "Limousine giường 24 chỗ"
   { value: 'cabin', label: 'Cabin / phòng', test: (t: string) => /cabin|phòng/i.test(t) },
   { value: 'limo', label: 'Limousine', test: (t: string) => /limousine/i.test(t) },
   { value: 'seat', label: 'Ghế ngồi', test: (t: string) => /ghế ngồi/i.test(t) },
@@ -235,8 +236,9 @@ function CheckList({ options, value, onChange, searchable, placeholder }: { opti
 export function SearchResults() {
   const [params] = useSearchParams();
   const nav = useNavigate();
-  const from = params.get('from') ?? '';
-  const to = params.get('to') ?? '';
+  // Khách gõ "sai gon", "da lat"… thì hiển thị tên chuẩn có dấu; backend tự so khớp không dấu
+  const from = cityLabel(params.get('from') ?? '');
+  const to = cityLabel(params.get('to') ?? '');
   const date = params.get('date') ?? vnToday();
   const wantTrip = Number(params.get('trip')) || null;
 
@@ -472,7 +474,7 @@ export function SearchResults() {
                 <button key={d} className={`ds-day ${d === date ? 'on' : ''}`} onClick={() => goDate(d)} aria-current={d === date}>
                   <span>{wd}</span>
                   <b>{dm?.slice(0, 5)}</b>
-                  <small>{m === undefined ? '…' : m === null ? 'Hết chuyến' : `từ ${Math.round(m / 1000)}k`}</small>
+                  <small>{m === undefined ? '…' : m === null ? 'Không có chuyến' : `từ ${Math.round(m / 1000)}k`}</small>
                 </button>
               );
             })}
@@ -585,6 +587,10 @@ export function SearchResults() {
                     <div>
                       <b>{fmtTime(t.departAt)}</b>
                       <span>{pick?.name ?? t.originCity}</span>
+                      {pick && pick.open === false && (() => {
+                        const next = t.pickups.find((p) => p.open !== false);
+                        return next ? <small className="pick-late">Đã qua giờ đặt ở {pick.name}. Còn đón tại {next.name} lúc {fmtTime(addMinutes(t.departAt, next.offsetMinutes))}</small> : null;
+                      })()}
                     </div>
                     <div className="trip-dur">
                       <span>{duration(t.departAt, t.arriveAt)}</span>
@@ -593,7 +599,12 @@ export function SearchResults() {
                       </i>
                     </div>
                     <div className="to">
-                      <b>{fmtTime(t.arriveAt)}</b>
+                      <b>
+                        {fmtTime(t.arriveAt)}
+                        {dayShift(t.departAt, t.arriveAt) > 0 && (
+                          <sup className="plus-day" title={`Đến ngày ${fmtDate(t.arriveAt)}`}>+{dayShift(t.departAt, t.arriveAt)} ngày</sup>
+                        )}
+                      </b>
                       <span>{drop?.name ?? t.destinationCity}</span>
                     </div>
                   </div>

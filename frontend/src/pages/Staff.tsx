@@ -1,3 +1,4 @@
+import { SHOW_DEMO_ACCOUNTS } from '../demo';
 import { CameraOutlined, CheckCircleOutlined, DownloadOutlined, PrinterOutlined } from '@ant-design/icons';
 import { Alert, DatePicker, Empty, Form, Input, Progress, Result, Select, Table, Tabs, Tag } from 'antd';
 import dayjs from 'dayjs';
@@ -51,7 +52,7 @@ export function Staff() {
   useEffect(() => {
     if (!user && ready) requireLogin();
   }, [user, ready]);
-  if (!user) return <Result status="403" title="Cần đăng nhập tài khoản nhân viên" subTitle="Tài khoản mẫu: staff@example.com / Matkhau@123" />;
+  if (!user) return <Result status="403" title="Cần đăng nhập tài khoản nhân viên" subTitle={SHOW_DEMO_ACCOUNTS ? 'Tài khoản mẫu: staff@example.com / Matkhau@123' : undefined} />;
   if (user.role !== 'STAFF' && user.role !== 'ADMIN') return <Result status="403" title="Trang này dành cho nhân viên nhà xe" />;
   return (
     <div className="container section staff">

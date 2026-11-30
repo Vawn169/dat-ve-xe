@@ -1,9 +1,11 @@
+import { SHOW_DEMO_ACCOUNTS } from './demo';
 import { CarOutlined, LockOutlined, MailOutlined } from '@ant-design/icons';
 import { Alert, Form, Input, Modal, Tabs} from 'antd';
 import { message } from './notify';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, api, getToken, setToken } from './api';
+import { EmailCodeLogin, SocialLogin } from './components/SocialLogin';
 import type { User } from './types';
 
 interface AuthCtx {
@@ -78,6 +80,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
 function LoginModal({ open, onClose, onLoggedIn }: { open: boolean; onClose: () => void; onLoggedIn: (u: User, t: string) => void }) {
   const [tab, setTab] = useState('login');
+  const [codeMode, setCodeMode] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -105,6 +108,9 @@ function LoginModal({ open, onClose, onLoggedIn }: { open: boolean; onClose: () 
         </h2>
         <p className="muted">Đăng nhập để quản lý vé và đặt vé nhanh hơn.</p>
       </div>
+      {codeMode ? (
+        <EmailCodeLogin submit={submit} loading={loading} error={error} onBack={() => { setCodeMode(false); setError(null); }} />
+      ) : (
       <Tabs
         className="auth-tabs"
         centered
@@ -134,7 +140,8 @@ function LoginModal({ open, onClose, onLoggedIn }: { open: boolean; onClose: () 
                     Quên mật khẩu?
                   </Link>
                 </p>
-                <p className="hint">Tài khoản mẫu (mật khẩu Matkhau@123): khach@example.com · staff@example.com · admin@example.com</p>
+                {SHOW_DEMO_ACCOUNTS && <p className="hint">Tài khoản mẫu (mật khẩu Matkhau@123): khach@example.com · staff@example.com · admin@example.com</p>}
+                <SocialLogin submit={submit} onEmailCode={() => { setCodeMode(true); setError(null); }} />
               </Form>
             ),
           },
@@ -163,11 +170,13 @@ function LoginModal({ open, onClose, onLoggedIn }: { open: boolean; onClose: () 
                 <button className="btn-primary btn-block" type="submit" disabled={loading}>
                   {loading ? 'Đang tạo tài khoản…' : 'Tạo tài khoản'}
                 </button>
+                <SocialLogin submit={submit} onEmailCode={() => { setCodeMode(true); setError(null); }} />
               </Form>
             ),
           },
         ]}
       />
+      )}
     </Modal>
   );
 }

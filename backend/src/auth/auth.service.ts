@@ -3,13 +3,15 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Prisma, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
-import { createHash, randomBytes } from 'crypto';
+import { createHash, randomBytes, randomInt } from 'crypto';
 import { AppException, ErrorCode, notFound } from '../common/errors';
 import { MailService, mailLayout } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ChangePasswordDto, LoginDto, RegisterDto, ResetPasswordDto, SavedPassengerDto, UpdateProfileDto } from './dto/auth.dto';
 
 const RESET_TTL_MINUTES = 30;
+const LOGIN_CODE_TTL_MINUTES = 10;
+const LOGIN_CODE_MAX_ATTEMPTS = 5;
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 @Injectable()
@@ -20,7 +22,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly mail: MailService,
-    config: ConfigService,
+    private readonly config: ConfigService,
   ) {
     this.frontendUrl = config.get<string>('FRONTEND_URL') ?? 'http://localhost:5173';
   }
@@ -48,6 +50,97 @@ export class AuthService {
     if (user.isLocked) {
       throw new AppException(ErrorCode.ACCOUNT_LOCKED, 'Tài khoản đã bị khóa. Vui lòng liên hệ hỗ trợ.', HttpStatus.FORBIDDEN);
     }
+    return this.issueToken(user);
+  }
+
+  // ---------- Đăng nhập bằng Google / Facebook / mã qua email ----------
+
+  /** Cách đăng nhập nào đang bật (frontend dựa vào đây để hiện nút) */
+  providers() {
+    return {
+      google: this.config.get<string>('GOOGLE_CLIENT_ID') || null,
+      facebook: this.config.get<string>('FACEBOOK_APP_ID') || null,
+      emailCode: true,
+    };
+  }
+
+  /** Google: frontend gửi lên mã ID token (credential) lấy từ nút "Đăng nhập bằng Google" */
+  async loginGoogle(credential: string) {
+    const clientId = this.config.get<string>('GOOGLE_CLIENT_ID');
+    if (!clientId) throw new AppException(ErrorCode.VALIDATION_FAILED, 'Chưa cấu hình đăng nhập Google (GOOGLE_CLIENT_ID)', HttpStatus.SERVICE_UNAVAILABLE);
+    const r = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
+    const t = (await r.json().catch(() => ({}))) as { aud?: string; sub?: string; email?: string; email_verified?: string | boolean; name?: string; exp?: string };
+    const verified = t.email_verified === true || t.email_verified === 'true';
+    if (!r.ok || t.aud !== clientId || !t.sub || !t.email || !verified || Number(t.exp ?? 0) * 1000 < Date.now()) {
+      throw new AppException(ErrorCode.INVALID_CREDENTIALS, 'Không xác minh được tài khoản Google', HttpStatus.UNAUTHORIZED);
+    }
+    return this.socialLogin('google', t.sub, t.email, t.name ?? t.email.split('@')[0]);
+  }
+
+  /** Facebook: frontend gửi access token lấy từ Facebook SDK; backend tự kiểm tra token thuộc đúng ứng dụng */
+  async loginFacebook(accessToken: string) {
+    const appId = this.config.get<string>('FACEBOOK_APP_ID');
+    const secret = this.config.get<string>('FACEBOOK_APP_SECRET');
+    if (!appId || !secret) throw new AppException(ErrorCode.VALIDATION_FAILED, 'Chưa cấu hình đăng nhập Facebook (FACEBOOK_APP_ID, FACEBOOK_APP_SECRET)', HttpStatus.SERVICE_UNAVAILABLE);
+    const dbg = (await (await fetch(`https://graph.facebook.com/debug_token?input_token=${encodeURIComponent(accessToken)}&access_token=${appId}|${secret}`)).json().catch(() => ({}))) as {
+      data?: { is_valid?: boolean; app_id?: string; user_id?: string };
+    };
+    if (!dbg.data?.is_valid || dbg.data.app_id !== appId || !dbg.data.user_id) {
+      throw new AppException(ErrorCode.INVALID_CREDENTIALS, 'Không xác minh được tài khoản Facebook', HttpStatus.UNAUTHORIZED);
+    }
+    const me = (await (await fetch(`https://graph.facebook.com/me?fields=id,name,email&access_token=${encodeURIComponent(accessToken)}`)).json().catch(() => ({}))) as { id?: string; name?: string; email?: string };
+    if (!me.email) {
+      throw new AppException(ErrorCode.VALIDATION_FAILED, 'Tài khoản Facebook chưa cho phép chia sẻ email. Hãy cấp quyền email hoặc dùng cách đăng nhập khác.', HttpStatus.BAD_REQUEST);
+    }
+    return this.socialLogin('facebook', dbg.data.user_id, me.email, me.name ?? me.email.split('@')[0]);
+  }
+
+  /** Tìm theo id Google/Facebook; chưa có thì liên kết với tài khoản cùng email; chưa có nữa thì tạo mới */
+  private async socialLogin(provider: 'google' | 'facebook', providerId: string, email: string, fullName: string) {
+    const key = provider === 'google' ? 'googleId' : 'facebookId';
+    const mail = email.toLowerCase();
+    let user = await this.prisma.user.findFirst({ where: { [key]: providerId } });
+    if (!user) {
+      const byEmail = await this.prisma.user.findUnique({ where: { email: mail } });
+      user = byEmail
+        ? await this.prisma.user.update({ where: { id: byEmail.id }, data: { [key]: providerId } })
+        : await this.prisma.user.create({
+            // Tài khoản mới chưa có mật khẩu: đặt mật khẩu ngẫu nhiên, muốn dùng mật khẩu thì vào "Quên mật khẩu"
+            data: { fullName, email: mail, phone: '', passwordHash: await bcrypt.hash(randomBytes(24).toString('hex'), 10), [key]: providerId },
+          });
+    }
+    if (user.isLocked) throw new AppException(ErrorCode.ACCOUNT_LOCKED, 'Tài khoản đã bị khóa. Vui lòng liên hệ hỗ trợ.', HttpStatus.FORBIDDEN);
+    return this.issueToken(user);
+  }
+
+  /** Gửi mã 6 số qua email để đăng nhập không cần mật khẩu. Luôn trả cùng thông báo (không lộ email có tồn tại không). */
+  async requestLoginCode(email: string) {
+    const user = await this.prisma.user.findUnique({ where: { email: email.toLowerCase() } });
+    if (user && !user.isLocked) {
+      const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+      await this.prisma.loginCode.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: new Date() } }); // mã cũ hết hiệu lực
+      await this.prisma.loginCode.create({ data: { userId: user.id, codeHash: sha256(`${user.id}:${code}`), expiresAt: new Date(Date.now() + LOGIN_CODE_TTL_MINUTES * 60_000) } });
+      await this.mail.send({
+        to: user.email,
+        subject: `Mã đăng nhập ĐặtVéXe: ${code}`,
+        html: mailLayout('Mã đăng nhập', `<p>Xin chào ${user.fullName},</p><p>Mã đăng nhập của bạn là:</p><p style="font-size:28px;font-weight:bold;letter-spacing:6px">${code}</p><p>Mã dùng được 1 lần trong ${LOGIN_CODE_TTL_MINUTES} phút. Nếu không phải bạn yêu cầu, hãy bỏ qua email này.</p>`),
+      });
+    }
+    return { message: `Nếu email đã đăng ký, mã đăng nhập 6 số đã được gửi tới hộp thư (hạn ${LOGIN_CODE_TTL_MINUTES} phút).` };
+  }
+
+  async loginWithCode(email: string, code: string) {
+    const fail = () => new AppException(ErrorCode.INVALID_TOKEN, 'Mã không đúng hoặc đã hết hạn', HttpStatus.UNAUTHORIZED);
+    const user = await this.prisma.user.findUnique({ where: { email: email.toLowerCase() } });
+    if (!user) throw fail();
+    const rec = await this.prisma.loginCode.findFirst({ where: { userId: user.id, usedAt: null, expiresAt: { gt: new Date() } }, orderBy: { id: 'desc' } });
+    if (!rec || rec.attempts >= LOGIN_CODE_MAX_ATTEMPTS) throw fail();
+    if (rec.codeHash !== sha256(`${user.id}:${code}`)) {
+      await this.prisma.loginCode.update({ where: { id: rec.id }, data: { attempts: { increment: 1 } } });
+      throw fail();
+    }
+    await this.prisma.loginCode.update({ where: { id: rec.id }, data: { usedAt: new Date() } });
+    if (user.isLocked) throw new AppException(ErrorCode.ACCOUNT_LOCKED, 'Tài khoản đã bị khóa. Vui lòng liên hệ hỗ trợ.', HttpStatus.FORBIDDEN);
     return this.issueToken(user);
   }
 

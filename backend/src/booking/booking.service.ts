@@ -1,3 +1,4 @@
+import { BOOKING_CUTOFF_MINUTES, pickupDeadline, tripDeadline } from '../common/booking-cutoff';
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
@@ -17,7 +18,7 @@ import { parseTicketCode, qrDataUrl, renderTicketPdf, ticketEmailHtml, vnDate, v
 export const MAX_SEATS_PER_BOOKING = 5;
 
 const BOOKING_INCLUDE = {
-  trip: { include: { route: true, bus: true } },
+  trip: { include: { route: { include: { operator: { select: { name: true } } } }, bus: true } },
   pickupStop: true,
   dropoffStop: true,
   items: { include: { tripSeat: { include: { seat: true } } }, orderBy: { id: 'asc' } },
@@ -167,7 +168,7 @@ export class BookingService {
     if (dto.seatIds.length > MAX_SEATS_PER_BOOKING) {
       throw new AppException(ErrorCode.TOO_MANY_SEATS, `Mỗi đơn tối đa ${MAX_SEATS_PER_BOOKING} ghế`);
     }
-    const trip = await this.assertBookableTrip(dto.tripId);
+    const trip = await this.assertBookableTrip(dto.tripId, dto.pickupStopId);
     await this.assertStops(trip.routeId, dto.pickupStopId, dto.dropoffStopId);
 
     const holders = await this.holds.holders(dto.tripId, dto.seatIds);
@@ -640,11 +641,26 @@ export class BookingService {
     return booking;
   }
 
-  private async assertBookableTrip(tripId: number) {
-    const trip = await this.prisma.trip.findUnique({ where: { id: tripId } });
+  /**
+   * Chuyến còn bán được không. Có pickupStopId thì tính hạn theo đúng điểm đón đó,
+   * không có (lúc giữ ghế) thì tính theo điểm đón cuối cùng của tuyến.
+   */
+  private async assertBookableTrip(tripId: number, pickupStopId?: number) {
+    const trip = await this.prisma.trip.findUnique({ where: { id: tripId }, include: { route: { include: { stops: true } } } });
     if (!trip) throw notFound('chuyến');
-    if (trip.status !== TripStatus.SCHEDULED || trip.departAt <= new Date()) {
-      throw new AppException(ErrorCode.TRIP_NOT_BOOKABLE, 'Chuyến đã khởi hành hoặc đã bị hủy', HttpStatus.CONFLICT);
+    if (trip.status !== TripStatus.SCHEDULED) {
+      throw new AppException(ErrorCode.TRIP_NOT_BOOKABLE, 'Chuyến này đã bị hủy hoặc ngừng bán', HttpStatus.CONFLICT);
+    }
+    const pickup = pickupStopId ? trip.route.stops.find((s) => s.id === pickupStopId) : undefined;
+    const deadline = pickup ? pickupDeadline(trip.departAt, pickup.offsetMinutes) : tripDeadline(trip.departAt, trip.route.stops);
+    if (deadline <= new Date()) {
+      throw new AppException(
+        ErrorCode.TRIP_NOT_BOOKABLE,
+        pickup
+          ? `Đã hết giờ đặt vé online cho điểm đón ${pickup.name} (ngừng bán trước giờ đón ${BOOKING_CUTOFF_MINUTES} phút). Bạn chọn điểm đón sau hoặc chuyến khác nhé.`
+          : `Đã hết giờ đặt vé online cho chuyến này (ngừng bán trước giờ đón ${BOOKING_CUTOFF_MINUTES} phút).`,
+        HttpStatus.CONFLICT,
+      );
     }
     return trip;
   }
@@ -674,6 +690,7 @@ export class BookingService {
         arriveAt: b.trip.arriveAt,
         originCity: b.trip.route.originCity,
         destinationCity: b.trip.route.destinationCity,
+        operatorName: b.trip.route.operator.name,
         busType: b.trip.bus.busType,
         plateNumber: b.trip.bus.plateNumber,
       },
@@ -702,6 +719,9 @@ export class BookingService {
       contactPhone: publicView ? maskPhone(b.contactPhone) : b.contactPhone,
       contactEmail: publicView ? undefined : b.contactEmail,
       canChange: b.status === BookingStatus.PAID && canChange(b.trip.departAt, now),
+      changeRule: `Chỉ đổi được vé đã thanh toán, trước giờ khởi hành ít nhất ${CHANGE_MIN_HOURS} giờ, sang chuyến cùng tuyến`,
+      // Phí hủy và tiền hoàn nếu hủy ngay lúc này (để hiện trong hộp xác nhận trước khi hủy)
+      cancelQuote: !publicView && b.status === BookingStatus.PAID && b.trip.departAt > now ? quoteCancel(b.totalAmount, b.trip.departAt, now) : null,
       canReview: !publicView && b.status === BookingStatus.PAID && b.trip.arriveAt <= now && !b.review,
       review: b.review ? { rating: b.review.rating, comment: b.review.comment } : null,
       trip: {
@@ -711,6 +731,7 @@ export class BookingService {
         arriveAt: b.trip.arriveAt,
         originCity: b.trip.route.originCity,
         destinationCity: b.trip.route.destinationCity,
+        operatorName: b.trip.route.operator.name,
         busType: b.trip.bus.busType,
         plateNumber: b.trip.bus.plateNumber,
         status: b.trip.status,

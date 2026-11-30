@@ -5,10 +5,13 @@ import { useNavigate } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
-import { addMinutes, fmtTime, mapsLink, money } from '../format';
+import { addMinutes, dayShift, fmtTime, mapsLink, money } from '../format';
 import { message } from '../notify';
 import type { PickedSeats, Seat, SeatMap, SeatStatus, Stop, TripDetail } from '../types';
 import { mmss, useCountdown } from './useCountdown';
+
+/** Màn hình cảm ứng (điện thoại) không có rê chuột: tắt chú thích ghế để không bị dính lại sau khi chạm */
+const NO_HOVER = typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches;
 
 const MAX_SEATS = 5;
 const STATUS_TEXT: Record<SeatStatus, string> = {
@@ -57,7 +60,13 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
     setDetail(d);
     if (!held.length) setExpiresAt(null);
     const stops = d.route.stops;
-    setPickup((p) => p ?? stops.find((s) => s.type !== 'DROPOFF')?.id);
+    const cut = d.bookingCutoffMinutes ?? 0;
+    const isOpen = (s: Stop) => new Date(addMinutes(d.departAt, s.offsetMinutes - cut)).getTime() > Date.now();
+    // Mặc định điểm đón đầu tiên còn hạn đặt; điểm đang chọn mà đã hết hạn thì đổi sang điểm còn hạn
+    setPickup((p) => {
+      const cur = stops.find((s) => s.id === p);
+      return cur && isOpen(cur) ? p : stops.find((s) => s.type !== 'DROPOFF' && isOpen(s))?.id;
+    });
     setDropoff((p) => p ?? [...stops].reverse().find((s) => s.type !== 'PICKUP')?.id);
   }, [tripId]);
 
@@ -101,8 +110,22 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
   const setSeatStatus = (seatId: number, status: SeatStatus) =>
     setMap((prev) => prev && { ...prev, seats: prev.seats.map((s) => (s.seatId === seatId ? { ...s, status } : s)) });
 
+  // Ghế khách bấm lúc chưa đăng nhập: đăng nhập xong thì tự giữ ghế đó luôn
+  const pendingSeat = useRef<number | null>(null);
+  useEffect(() => {
+    if (!user || !map || pendingSeat.current === null) return;
+    const seat = map.seats.find((x) => x.seatId === pendingSeat.current);
+    pendingSeat.current = null;
+    if (seat?.status === 'AVAILABLE') void toggle(seat);
+    else if (seat) message.info(`Ghế ${seat.code} vừa có người khác chọn, bạn chọn ghế khác nhé`);
+  }, [user?.id, map]);
+
   const toggle = async (seat: Seat) => {
-    if (!requireLogin()) return;
+    if (!user) {
+      if (seat.status === 'AVAILABLE') pendingSeat.current = seat.seatId;
+      requireLogin();
+      return;
+    }
     if (busy) return;
     if (seat.status === 'AVAILABLE') {
       if (mine.length >= limit) {
@@ -151,13 +174,18 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
 
   const stops = detail.route.stops;
   const pickups = stops.filter((s) => s.type !== 'DROPOFF');
+  const cutoff = detail.bookingCutoffMinutes ?? 0;
   const dropoffs = stops.filter((s) => s.type !== 'PICKUP');
   const selected = map.seats.filter((s) => mine.includes(s.seatId));
   const total = selected.reduce((sum, s) => sum + s.price, 0);
   const enough = exactCount ? selected.length === exactCount : selected.length > 0;
 
   const goNext = () => {
-    if (!enough || !pickup || !dropoff) {
+    if (!pickup) {
+      message.warning('Đã hết giờ đặt online ở tất cả điểm đón của chuyến này, bạn chọn chuyến khác nhé');
+      return;
+    }
+    if (!enough || !dropoff) {
       message.warning(exactCount ? `Chọn đúng ${exactCount} ghế` : 'Chọn ít nhất 1 ghế, điểm đón và điểm trả');
       return;
     }
@@ -182,7 +210,11 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
 
   const stopLabel = (s: Stop) => (
     <div className="stop-opt">
-      <b>{fmtTime(addMinutes(departAt, s.offsetMinutes))}</b> · {s.name}
+      <b>
+        {fmtTime(addMinutes(departAt, s.offsetMinutes))}
+        {dayShift(departAt, addMinutes(departAt, s.offsetMinutes)) > 0 && <sup className="plus-day">+{dayShift(departAt, addMinutes(departAt, s.offsetMinutes))} ngày</sup>}
+      </b>{' '}
+      · {s.name}
       <small>
         {s.address} ·{' '}
         <a href={mapsLink(s)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
@@ -226,7 +258,7 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
                 {map.seats
                   .filter((s) => s.floor === floor)
                   .map((s) => (
-                    <Tooltip key={s.seatId} title={`${s.code} · ${money(s.price)} · ${STATUS_TEXT[s.status]}${s.femaleOnly ? ' · Dành cho nữ' : ''}`}>
+                    <Tooltip key={s.seatId} trigger={NO_HOVER ? [] : ['hover']} title={`${s.code} · ${money(s.price)} · ${STATUS_TEXT[s.status]}${s.femaleOnly ? ' · Dành cho nữ' : ''}`}>
                       <button
                         type="button"
                         className={`seat ${s.status} ${sleeper ? 'sleeper' : ''} ${s.femaleOnly ? 'female' : ''} ${busy === s.seatId ? 'busy' : ''}`}
@@ -266,11 +298,15 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
           <EnvironmentOutlined /> Điểm đón
         </h4>
         <Radio.Group value={pickup} onChange={(e) => setPickup(e.target.value)} className="stop-list">
-          {pickups.map((s) => (
-            <Radio key={s.id} value={s.id}>
-              {stopLabel(s)}
-            </Radio>
-          ))}
+          {pickups.map((s) => {
+            const closed = new Date(addMinutes(departAt, s.offsetMinutes - cutoff)).getTime() <= Date.now();
+            return (
+              <Radio key={s.id} value={s.id} disabled={closed}>
+                {stopLabel(s)}
+                {closed && <small className="stop-closed">Đã hết giờ đặt online cho điểm này (ngừng bán trước giờ đón {cutoff} phút)</small>}
+              </Radio>
+            );
+          })}
         </Radio.Group>
         <h4>
           <EnvironmentOutlined /> Điểm trả

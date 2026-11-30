@@ -1,5 +1,5 @@
 import { DownloadOutlined, SwapOutlined } from '@ant-design/icons';
-import { Empty, Input, Modal, Popconfirm, Rate, Segmented, Skeleton } from 'antd';
+import { Empty, Input, Modal, Popconfirm, Rate, Segmented, Skeleton, Tooltip } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, api, download } from '../api';
@@ -94,7 +94,7 @@ export function MyTickets() {
       <div className="page-head">
         <div>
           <h1>Vé của tôi</h1>
-          <p className="muted">Quản lý vé đã đặt: xem mã QR, theo dõi chuyến, đổi hoặc hủy vé.</p>
+          <p className="muted">Quản lý vé đã đặt: xem mã QR, theo dõi chuyến, đổi hoặc hủy vé. Đổi chuyến miễn phí trước giờ chạy ít nhất 12 giờ (cùng tuyến); hủy vé mất phí 10% nếu trước 24 giờ, 30% nếu từ 4 đến 24 giờ.</p>
         </div>
         <Segmented
           value={tab}
@@ -131,20 +131,46 @@ export function MyTickets() {
                     <DownloadOutlined /> Tải vé PDF
                   </button>
                 )}
-                {b.canChange && (
+                {b.canChange ? (
                   <button className="btn-outline" onClick={() => nav(`/doi-ve/${b.code}`)}>
                     <SwapOutlined /> Đổi chuyến
                   </button>
+                ) : (
+                  b.status === 'PAID' &&
+                  b.trip.departAt > now && (
+                    <Tooltip title={b.changeRule}>
+                      <button className="btn-outline" disabled>
+                        <SwapOutlined /> Đổi chuyến
+                      </button>
+                    </Tooltip>
+                  )
                 )}
                 {b.canReview && (
                   <button className="btn-primary" onClick={() => setReviewing(b)}>
                     Đánh giá chuyến đi
                   </button>
                 )}
-                {(b.status === 'PAID' || b.status === 'PENDING_PAYMENT') && b.trip.departAt > now && (
+                {b.status === 'PAID' && b.cancelQuote && !b.cancelQuote.allowed && b.trip.departAt > now && (
+                  <Tooltip title="Theo chính sách, vé chỉ hủy được trước giờ khởi hành ít nhất 4 giờ. Bạn có thể gửi yêu cầu hỗ trợ.">
+                    <button className="btn-outline danger" disabled>
+                      Hủy vé
+                    </button>
+                  </Tooltip>
+                )}
+                {((b.status === 'PAID' && b.cancelQuote?.allowed !== false) || b.status === 'PENDING_PAYMENT') && b.trip.departAt > now && (
                   <Popconfirm
                     title="Hủy vé này?"
-                    description={b.status === 'PAID' ? 'Phí hủy theo chính sách: trước 24 giờ 10%, từ 4–24 giờ 30%.' : 'Đơn chưa thanh toán sẽ bị hủy.'}
+                    description={
+                      b.status === 'PAID' && b.cancelQuote ? (
+                        <div className="cancel-quote">
+                          <div>Đã thanh toán: <b>{money(b.totalAmount)}</b></div>
+                          <div>Phí hủy ({b.cancelQuote.feePercent}%): <b>−{money(b.cancelQuote.fee)}</b></div>
+                          <div>Số tiền được hoàn: <b className="refund">{money(b.cancelQuote.refund)}</b></div>
+                        </div>
+                      ) : (
+                        'Đơn chưa thanh toán sẽ bị hủy, bạn không mất phí.'
+                      )
+                    }
                     okText="Hủy vé"
                     cancelText="Không"
                     onConfirm={() => cancel(b)}

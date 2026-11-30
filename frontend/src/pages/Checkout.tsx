@@ -109,7 +109,7 @@ export function Checkout() {
           contactName: v.contactName,
           contactPhone: v.contactPhone,
           contactEmail: v.contactEmail,
-          passengers: draft.seatIds.map((_, i) => ({ name: v.passengers?.[i]?.name || v.contactName, gender: v.passengers?.[i]?.gender, age: v.passengers?.[i]?.age })),
+          passengers: draft.seatIds.map((_, i) => ({ name: v.passengers?.[i]?.name?.trim(), gender: v.passengers?.[i]?.gender, age: v.passengers?.[i]?.age })),
           couponCode: applied?.code,
         },
       });
@@ -135,7 +135,7 @@ export function Checkout() {
       <BookingSteps current={1} />
       <div className="checkout-grid">
         <section className="card">
-          <Form form={form} layout="vertical" onFinish={submit} requiredMark={false} disabled={expired}>
+          <Form form={form} layout="vertical" onFinish={submit} requiredMark={false} disabled={expired} scrollToFirstError={{ behavior: "smooth", block: "center" }}>
             <h2 className="sec-h">
               <IdcardOutlined /> Thông tin liên hệ
             </h2>
@@ -167,8 +167,15 @@ export function Checkout() {
                   )}
                 </div>
                 <div className="pax-grid">
-                  <Form.Item name={['passengers', i, 'name']} label="Họ tên">
-                    <Input id={`pax-name-${code}`} placeholder="Bỏ trống thì dùng tên người liên hệ" />
+                  <Form.Item
+                    name={['passengers', i, 'name']}
+                    label="Họ tên"
+                    rules={[
+                      { required: true, whitespace: true, message: `Nhập họ tên người ngồi ghế ${code}` },
+                      { min: 2, max: 100, message: 'Họ tên từ 2 đến 100 ký tự' },
+                    ]}
+                  >
+                    <Input id={`pax-name-${code}`} placeholder={`Họ tên người ngồi ghế ${code}`} />
                   </Form.Item>
                   <Form.Item
                     name={['passengers', i, 'gender']}
@@ -177,8 +184,12 @@ export function Checkout() {
                   >
                     <Select id={`pax-gender-${code}`} allowClear options={[{ value: 'MALE', label: 'Nam' }, { value: 'FEMALE', label: 'Nữ' }, { value: 'OTHER', label: 'Khác' }]} />
                   </Form.Item>
-                  <Form.Item name={['passengers', i, 'age']} label="Tuổi">
-                    <InputNumber id={`pax-age-${code}`} min={0} max={120} style={{ width: '100%' }} />
+                  <Form.Item
+                    name={['passengers', i, 'age']}
+                    label="Tuổi"
+                    rules={[{ type: 'integer', min: 0, max: 120, message: 'Tuổi phải là số nguyên từ 0 đến 120' }]}
+                  >
+                    <InputNumber id={`pax-age-${code}`} precision={0} style={{ width: '100%' }} />
                   </Form.Item>
                 </div>
               </div>
@@ -199,7 +210,7 @@ export function Checkout() {
               <ClockCircleOutlined /> Ghế được giữ cho bạn trong <b>{mmss(left)}</b>
             </div>
           )}
-          <h3>{trip.bus.busType}</h3>
+          <h3>{trip.route.operator.name}</h3>
           <p className="sum-route">
             {trip.route.originCity} <SwapRightOutlined /> {trip.route.destinationCity}
           </p>
@@ -253,7 +264,8 @@ export function Checkout() {
             </div>
             {applied && (
               <small className="ok">
-                Đã áp dụng {applied.code}: −{money(applied.discount)}{' '}
+                Đã áp dụng {applied.code}
+                {applied.description ? ` (${applied.description})` : ''}: −{money(applied.discount)}{' '}
                 <button className="link" onClick={() => { setApplied(null); setCoupon(''); }}>Bỏ</button>
               </small>
             )}

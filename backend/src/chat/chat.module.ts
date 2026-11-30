@@ -1,3 +1,4 @@
+import { CITY_LABEL, findCitiesInText } from '../common/cities';
 import Anthropic from '@anthropic-ai/sdk';
 import { Body, Controller, Injectable, Logger, Module, Post } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -38,14 +39,6 @@ const strip = (s: string) =>
     .replace(/đ/g, 'd');
 
 /** Tên gọi khác của địa danh → từ khóa tìm trong CSDL (khó khăn #29) */
-const CITY_ALIASES: { key: string; names: string[] }[] = [
-  { key: 'Hồ Chí Minh', names: ['tp hcm', 'tphcm', 'hcm', 'sai gon', 'saigon', 'sg', 'ho chi minh', 'thanh pho ho chi minh'] },
-  { key: 'Đà Lạt', names: ['da lat', 'dalat'] },
-  { key: 'Cần Thơ', names: ['can tho', 'cantho'] },
-  { key: 'Nha Trang', names: ['nha trang', 'nhatrang'] },
-  { key: 'Hà Nội', names: ['ha noi', 'hanoi', 'hn'] },
-  { key: 'Sa Pa', names: ['sa pa', 'sapa'] },
-];
 
 /** Từ thông dụng, không mang chủ đề (đã bỏ dấu) */
 const STOPWORDS = new Set(
@@ -88,18 +81,9 @@ export function parseDate(text: string, today = vnToday()): string | null {
   return null;
 }
 
+/** Tên thành phố nhắc trong câu, trả về tên lõi đã bỏ dấu (ví dụ 'vung tau'); searchTrips tự so khớp */
 export function parseCities(text: string): string[] {
-  const t = ` ${strip(text).replace(/[^a-z0-9 ]/g, ' ')} `;
-  const found: { key: string; at: number }[] = [];
-  for (const c of CITY_ALIASES) {
-    let best = -1;
-    for (const n of c.names) {
-      const i = t.indexOf(` ${n} `);
-      if (i >= 0 && (best < 0 || i < best)) best = i;
-    }
-    if (best >= 0) found.push({ key: c.key, at: best });
-  }
-  return found.sort((a, b) => a.at - b.at).map((f) => f.key);
+  return findCitiesInText(text);
 }
 
 function parseHours(text: string): { hourFrom?: number; hourTo?: number } {
@@ -176,21 +160,23 @@ export class ChatService {
     const cities = parseCities(message);
     const wantsTrip = cities.length > 0 || /\b(chuyen|xe|ve|gio|con cho|con ghe|di)\b/.test(t);
     if (cities.length >= 1 && wantsTrip && !/\b(huy|hoan|doi ve|hanh ly)\b/.test(t)) {
-      const from = cities.length >= 2 ? cities[0] : 'Hồ Chí Minh';
+      // Chỉ nói 1 nơi: coi là nơi đến, tìm từ mọi điểm đi
+      const from = cities.length >= 2 ? cities[0] : '';
       const to = cities.length >= 2 ? cities[1] : cities[0];
       if (from === to) return { ...base, reply: 'Bạn muốn đi từ đâu đến đâu? Ví dụ: "mai có xe Sài Gòn đi Đà Lạt buổi tối không?"' };
       const date = parseDate(message) ?? vnToday();
       const hours = parseHours(message);
       const trips = (await this.catalog.searchTrips({ from, to, date, ...hours })).filter((x) => x.availableSeats > 0);
+      const route = from ? `${CITY_LABEL[from] ?? from} → ${CITY_LABEL[to] ?? to}` : `đi ${CITY_LABEL[to] ?? to}`;
       const when = `${fmtDay(date)}${hours.hourFrom !== undefined ? ` (${hours.hourFrom}h–${hours.hourTo! + 1}h)` : ''}`;
       if (!trips.length) {
-        return { ...base, reply: `Hiện không có chuyến ${from} → ${to} còn chỗ vào ${when}. Bạn thử ngày khác hoặc khung giờ khác nhé.` };
+        return { ...base, reply: `Hiện không có chuyến ${route} còn chỗ vào ${when}. Bạn thử ngày khác hoặc khung giờ khác nhé.` };
       }
       const lines = trips.slice(0, 5).map((x) => `• ${fmtTime(x.departAt)} – ${x.busType}, ${money(x.basePrice)}, còn ${x.availableSeats} chỗ`);
       return {
         ...base,
         trips: trips.slice(0, 5),
-        reply: `Có ${trips.length} chuyến ${from} → ${to} còn chỗ vào ${when}:\n${lines.join('\n')}\nBấm "Chọn ghế" ở chuyến bạn muốn nhé.`,
+        reply: `Có ${trips.length} chuyến ${route} còn chỗ vào ${when}:\n${lines.join('\n')}\nBấm "Chọn ghế" ở chuyến bạn muốn nhé.`,
       };
     }
 

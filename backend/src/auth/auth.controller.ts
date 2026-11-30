@@ -5,9 +5,13 @@ import { AuthUser, CurrentUser, Public } from '../common/decorators/auth.decorat
 import { AuthService } from './auth.service';
 import {
   ChangePasswordDto,
+  FacebookLoginDto,
   ForgotPasswordDto,
+  GoogleLoginDto,
   LoginDto,
+  LoginWithCodeDto,
   RegisterDto,
+  RequestLoginCodeDto,
   ResetPasswordDto,
   SavedPassengerDto,
   UpdateProfileDto,
@@ -32,6 +36,46 @@ export class AuthController {
   @Post('login')
   login(@Body() dto: LoginDto) {
     return this.auth.login(dto);
+  }
+
+  /** Các cách đăng nhập đang bật (Google/Facebook cần cấu hình mã ứng dụng trong .env) */
+  @Public()
+  @Get('providers')
+  providers() {
+    return this.auth.providers();
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(200)
+  @Post('google')
+  google(@Body() dto: GoogleLoginDto) {
+    return this.auth.loginGoogle(dto.credential);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(200)
+  @Post('facebook')
+  facebook(@Body() dto: FacebookLoginDto) {
+    return this.auth.loginFacebook(dto.accessToken);
+  }
+
+  /** Gửi mã 6 số qua email để đăng nhập không cần mật khẩu */
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(200)
+  @Post('login-code')
+  requestCode(@Body() dto: RequestLoginCodeDto) {
+    return this.auth.requestLoginCode(dto.email);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(200)
+  @Post('login-code/verify')
+  verifyCode(@Body() dto: LoginWithCodeDto) {
+    return this.auth.loginWithCode(dto.email, dto.code);
   }
 
   /** F02: gửi email đặt lại mật khẩu */

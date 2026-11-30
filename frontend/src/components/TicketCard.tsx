@@ -2,7 +2,7 @@ import { CarOutlined, EnvironmentOutlined, QrcodeOutlined } from '@ant-design/ic
 import { Rate, Tag } from 'antd';
 import QRCode from 'qrcode';
 import { useEffect, useState, type ReactNode } from 'react';
-import { GENDER, STATUS, duration, fmtDate, fmtTime, mapsLink, money } from '../format';
+import { GENDER, STATUS, dayShift, duration, fmtDate, fmtTime, mapsLink, money } from '../format';
 import type { Booking } from '../types';
 import { TripTracker } from './TripTracker';
 
@@ -43,7 +43,10 @@ export function TicketCard({ b, actions }: { b: Booking; actions?: ReactNode }) 
               <small>{duration(b.trip.departAt, b.trip.arriveAt)}</small>
             </div>
             <div>
-              <b>{fmtTime(b.trip.arriveAt)}</b>
+              <b>
+                {fmtTime(b.trip.arriveAt)}
+                {dayShift(b.trip.departAt, b.trip.arriveAt) > 0 && <sup className="plus-day">+{dayShift(b.trip.departAt, b.trip.arriveAt)} ngày</sup>}
+              </b>
               <span>{b.trip.destinationCity}</span>
             </div>
           </div>
@@ -67,6 +70,12 @@ export function TicketCard({ b, actions }: { b: Booking; actions?: ReactNode }) 
           )}
         </div>
         <dl className="ticket-info">
+          {b.trip.operatorName && (
+            <>
+              <dt>Nhà xe</dt>
+              <dd>{b.trip.operatorName}</dd>
+            </>
+          )}
           <dt>Xe</dt>
           <dd>
             {b.trip.busType} · {b.trip.plateNumber}

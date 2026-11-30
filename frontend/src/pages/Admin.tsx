@@ -1,3 +1,4 @@
+import { SHOW_DEMO_ACCOUNTS } from '../demo';
 import {
   AuditOutlined,
   BarChartOutlined,
@@ -53,7 +54,7 @@ export function Admin() {
   useEffect(() => {
     if (!user && ready) requireLogin();
   }, [user, ready]);
-  if (!user) return <Result status="403" title="Cần đăng nhập quản trị viên" subTitle="Tài khoản mẫu: admin@example.com / Matkhau@123" />;
+  if (!user) return <Result status="403" title="Cần đăng nhập quản trị viên" subTitle={SHOW_DEMO_ACCOUNTS ? 'Tài khoản mẫu: admin@example.com / Matkhau@123' : undefined} />;
   if (user.role !== 'ADMIN') return <Result status="403" title="Chỉ quản trị viên được vào trang này" />;
   return (
     <div className="admin">

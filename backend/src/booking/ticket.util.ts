@@ -22,7 +22,7 @@ export interface TicketView {
   discountAmount: number;
   contactName: string;
   contactPhone: string;
-  trip: { departAt: Date; arriveAt: Date; originCity: string; destinationCity: string; busType: string; plateNumber: string };
+  trip: { departAt: Date; arriveAt: Date; originCity: string; destinationCity: string; operatorName?: string; busType: string; plateNumber: string };
   pickupStop: { name: string; address: string };
   dropoffStop: { name: string; address: string };
   seats: { code: string; passengerName: string | null; price: number }[];
@@ -35,7 +35,7 @@ export function ticketEmailHtml(t: TicketView): string {
 <tr><td style="color:#5f6f6c;padding:4px 0">Mã vé</td><td><b style="font-size:18px;letter-spacing:2px">${t.code}</b></td></tr>
 <tr><td style="color:#5f6f6c;padding:4px 0">Tuyến</td><td>${t.trip.originCity} → ${t.trip.destinationCity}</td></tr>
 <tr><td style="color:#5f6f6c;padding:4px 0">Khởi hành</td><td><b>${vnTime(t.trip.departAt)}</b>, ${vnDate(t.trip.departAt)}</td></tr>
-<tr><td style="color:#5f6f6c;padding:4px 0">Xe</td><td>${t.trip.busType} · ${t.trip.plateNumber}</td></tr>
+<tr><td style="color:#5f6f6c;padding:4px 0">Xe</td><td>${t.trip.operatorName ? `${t.trip.operatorName} · ` : ''}${t.trip.busType} · ${t.trip.plateNumber}</td></tr>
 <tr><td style="color:#5f6f6c;padding:4px 0">Ghế</td><td>${seats}</td></tr>
 <tr><td style="color:#5f6f6c;padding:4px 0">Điểm đón</td><td>${t.pickupStop.name} – ${t.pickupStop.address}</td></tr>
 <tr><td style="color:#5f6f6c;padding:4px 0">Điểm trả</td><td>${t.dropoffStop.name} – ${t.dropoffStop.address}</td></tr>
@@ -75,6 +75,7 @@ export async function renderTicketPdf(t: TicketView): Promise<Buffer> {
     row('Tuyến', `${t.trip.originCity} → ${t.trip.destinationCity}`, true);
     row('Khởi hành', `${vnTime(t.trip.departAt)} · ${vnDate(t.trip.departAt)}`, true);
     row('Dự kiến đến', `${vnTime(t.trip.arriveAt)} · ${vnDate(t.trip.arriveAt)}`);
+    if (t.trip.operatorName) row('Nhà xe', t.trip.operatorName);
     row('Xe', `${t.trip.busType} · Biển số ${t.trip.plateNumber}`);
     row('Ghế', t.seats.map((s) => `${s.code}${s.passengerName ? ` – ${s.passengerName}` : ''}`).join('\n'), true);
     row('Điểm đón', `${t.pickupStop.name}\n${t.pickupStop.address}`);
