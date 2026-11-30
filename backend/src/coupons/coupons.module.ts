@@ -1,6 +1,7 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Injectable, Module, Param, ParseIntPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Injectable, Module, Param, Patch, Post } from '@nestjs/common';
+import { INT4_MAX, IsOmittable, ParseIdPipe } from '../common/validation';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Coupon, Role } from '@prisma/client';
+import { Coupon, Prisma, Role } from '@prisma/client';
 import { IsBoolean, IsISO8601, IsInt, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
 import { PartialType } from '@nestjs/swagger';
 import { Public, Roles } from '../common/decorators/auth.decorators';
@@ -13,20 +14,20 @@ export class CouponDto {
   /** Giảm theo % (1–100). Điền percent hoặc amount */
   @IsOptional() @IsInt() @Min(1) @Max(100) percent?: number;
   /** Giảm số tiền cố định (VNĐ) */
-  @IsOptional() @IsInt() @Min(1000) amount?: number;
-  @IsOptional() @IsInt() @Min(0) maxDiscount?: number;
-  @IsOptional() @IsInt() @Min(0) minOrder?: number;
-  @IsOptional() @IsInt() @Min(1) usageLimit?: number;
+  @IsOptional() @IsInt() @Max(INT4_MAX) @Min(1000) amount?: number;
+  @IsOptional() @IsInt() @Max(INT4_MAX) @Min(0) maxDiscount?: number;
+  @IsOmittable() @IsInt() @Max(INT4_MAX) @Min(0) minOrder?: number;
+  @IsOptional() @IsInt() @Max(INT4_MAX) @Min(1) usageLimit?: number;
   @IsISO8601() validFrom: string;
   @IsISO8601() validTo: string;
-  @IsOptional() @IsBoolean() isActive?: boolean;
+  @IsOmittable() @IsBoolean() isActive?: boolean;
 }
-export class UpdateCouponDto extends PartialType(CouponDto) {}
+export class UpdateCouponDto extends PartialType(CouponDto, { skipNullProperties: false }) {}
 
 export class CheckCouponDto {
   @IsString() @Length(3, 20) code: string;
   /** Tạm tính đơn hàng (VNĐ) */
-  @IsInt() @Min(0) amount: number;
+  @IsInt() @Max(INT4_MAX) @Min(0) amount: number;
 }
 
 @Injectable()
@@ -47,6 +48,24 @@ export class CouponsService {
     if (c.maxDiscount) discount = Math.min(discount, c.maxDiscount);
     discount = Math.min(discount, subtotal);
     return { coupon: c, discount };
+  }
+
+  /**
+   * Giữ 1 lượt dùng mã. Kiểm tra và tăng trong cùng một câu lệnh nên nhiều khách đặt cùng lúc
+   * cũng không vượt usageLimit. Trả về false nếu mã đã hết lượt.
+   */
+  async reserve(tx: Prisma.TransactionClient, couponId: number): Promise<boolean> {
+    const n = await tx.$executeRaw`
+      UPDATE coupons SET used_count = used_count + 1
+      WHERE id = ${couponId} AND (usage_limit IS NULL OR used_count < usage_limit)`;
+    return n === 1;
+  }
+
+  /** Trả lại lượt mà đơn đang giữ (đơn hủy, hết hạn). Gọi nhiều lần vẫn chỉ trả một lần. */
+  async release(tx: Prisma.TransactionClient, booking: { id: number; couponId: number | null }): Promise<void> {
+    if (!booking.couponId) return;
+    const r = await tx.booking.updateMany({ where: { id: booking.id, couponReserved: true }, data: { couponReserved: false } });
+    if (r.count) await tx.$executeRaw`UPDATE coupons SET used_count = GREATEST(used_count - 1, 0) WHERE id = ${booking.couponId}`;
   }
 
   list() {
@@ -103,7 +122,7 @@ export class CouponsController {
 
   @Roles(Role.ADMIN)
   @Patch('admin/coupons/:id')
-  update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateCouponDto) {
+  update(@Param('id', ParseIdPipe) id: number, @Body() dto: UpdateCouponDto) {
     return this.coupons.update(id, dto);
   }
 }

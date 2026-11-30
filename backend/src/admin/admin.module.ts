@@ -1,7 +1,8 @@
-import { Body, Controller, Delete, Get, HttpStatus, Injectable, Module, Param, ParseIntPipe, Patch, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpStatus, Injectable, Module, Param, Patch, Post, Query, Res } from '@nestjs/common';
+import { IsOmittable, IsYmd, ParseIdPipe } from '../common/validation';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { BookingStatus, Prisma, Role, TripSeatStatus } from '@prisma/client';
-import { IsBoolean, IsEnum, IsOptional, IsString, Length, Matches } from 'class-validator';
+import { IsBoolean, IsEnum, IsString, Length } from 'class-validator';
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
 import { AuthUser, CurrentUser, Roles } from '../common/decorators/auth.decorators';
@@ -9,8 +10,8 @@ import { AppException, ErrorCode, notFound } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 
 export class UpdateUserDto {
-  @IsOptional() @IsEnum(Role) role?: Role;
-  @IsOptional() @IsBoolean() isLocked?: boolean;
+  @IsOmittable() @IsEnum(Role) role?: Role;
+  @IsOmittable() @IsBoolean() isLocked?: boolean;
 }
 
 export class KbDto {
@@ -20,8 +21,8 @@ export class KbDto {
 
 export class StatsQuery {
   /** YYYY-MM-DD theo giờ Việt Nam */
-  @Matches(/^\d{4}-\d{2}-\d{2}$/) from: string;
-  @Matches(/^\d{4}-\d{2}-\d{2}$/) to: string;
+  @IsYmd() from: string;
+  @IsYmd() to: string;
 }
 
 const vnStart = (ymd: string) => new Date(`${ymd}T00:00:00+07:00`);
@@ -44,7 +45,9 @@ export class AdminService {
   async updateUser(id: number, me: AuthUser, dto: UpdateUserDto) {
     if (id === me.id) throw new AppException(ErrorCode.FORBIDDEN, 'Không tự đổi quyền hoặc tự khóa chính mình', HttpStatus.FORBIDDEN);
     if (!(await this.prisma.user.findUnique({ where: { id } }))) throw notFound('người dùng');
-    return this.prisma.user.update({ where: { id }, data: dto, select: { id: true, role: true, isLocked: true } });
+    // Khóa tài khoản: hủy luôn mọi token đã cấp, mở khóa lại cũng phải đăng nhập lại
+    const data = dto.isLocked ? { ...dto, tokenVersion: { increment: 1 } } : dto;
+    return this.prisma.user.update({ where: { id }, data, select: { id: true, role: true, isLocked: true } });
   }
 
   // ---------- F32 tri thức chatbot, lịch sử chat ----------
@@ -201,7 +204,7 @@ export class AdminController {
   }
 
   @Patch('users/:id')
-  updateUser(@Param('id', ParseIntPipe) id: number, @CurrentUser() me: AuthUser, @Body() dto: UpdateUserDto) {
+  updateUser(@Param('id', ParseIdPipe) id: number, @CurrentUser() me: AuthUser, @Body() dto: UpdateUserDto) {
     return this.admin.updateUser(id, me, dto);
   }
 
@@ -216,12 +219,12 @@ export class AdminController {
   }
 
   @Patch('kb/:id')
-  kbUpdate(@Param('id', ParseIntPipe) id: number, @Body() dto: KbDto) {
+  kbUpdate(@Param('id', ParseIdPipe) id: number, @Body() dto: KbDto) {
     return this.admin.kbUpdate(id, dto);
   }
 
   @Delete('kb/:id')
-  kbDelete(@Param('id', ParseIntPipe) id: number) {
+  kbDelete(@Param('id', ParseIdPipe) id: number) {
     return this.admin.kbDelete(id);
   }
 

@@ -88,8 +88,9 @@ function LoginModal({ open, onClose, onLoggedIn }: { open: boolean; onClose: () 
     setLoading(true);
     setError(null);
     try {
-      const r = await api<{ accessToken: string; user: User }>(path, { method: 'POST', body: values });
+      const r = await api<{ accessToken: string; user: User; passwordCleared?: boolean }>(path, { method: 'POST', body: values });
       onLoggedIn(r.user, r.accessToken);
+      if (r.passwordCleared) message.warning('Email của bạn vừa được xác minh lần đầu. Để an toàn, mật khẩu cũ đã bị hủy. Vào "Quên mật khẩu" nếu muốn đặt mật khẩu mới.');
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Có lỗi xảy ra');
     } finally {

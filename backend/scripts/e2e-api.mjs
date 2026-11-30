@@ -84,7 +84,7 @@ const mails = async (admin) => (await call('GET', '/admin/mails', null, admin)).
 
   // ---- F13 thanh toán + F14 email vé ----
   const p = await call('POST', '/payments', { bookingCode: code }, khach);
-  const paid = await call('GET', `/payments/mock/pay?txnRef=${p.j.data.txnRef}&amount=${p.j.data.amount}&result=success`);
+  const paid = await call('GET', `/payments/mock/pay?txnRef=${p.j.data.txnRef}&amount=${p.j.data.amount}&result=success`, null, khach);
   check('F13 Thanh toán thành công → PAID', paid.j.data?.bookingStatus === 'PAID', paid.j);
   const ticketMail = (await mails(admin)).find((m) => m.subject.includes(code) && m.subject.startsWith('Vé điện tử'));
   check('F14 Email vé điện tử có mã QR', ticketMail && ticketMail.html.includes('data:image/png;base64'));
@@ -157,7 +157,7 @@ const mails = async (admin) => (await call('GET', '/admin/mails', null, admin)).
   await call('POST', `/trips/${ct.id}/holds`, { seatIds: [ctSeat.seatId] }, khach);
   const cb = await call('POST', '/bookings', { tripId: ct.id, seatIds: [ctSeat.seatId], pickupStopId: ctDet.route.stops[0].id, dropoffStopId: ctDet.route.stops[1].id, contactName: 'Khách hàng mẫu', contactPhone: '0900000003', contactEmail: 'khach@example.com' }, khach);
   const cp = await call('POST', '/payments', { bookingCode: cb.j.data.code }, khach);
-  await call('GET', `/payments/mock/pay?txnRef=${cp.j.data.txnRef}&amount=${cp.j.data.amount}&result=success`);
+  await call('GET', `/payments/mock/pay?txnRef=${cp.j.data.txnRef}&amount=${cp.j.data.amount}&result=success`, null, khach);
   const ctc = await call('POST', `/trips/${ct.id}/cancel`, {}, admin);
   const after = await call('GET', `/bookings/${cb.j.data.code}`, null, khach);
   check('F27 Hủy chuyến: vé bị hủy, hoàn 100%, có email báo khách', ctc.j.data?.cancelledBookings === 1 && after.j.data.status === 'CANCELLED' && after.j.data.refundAmount === after.j.data.totalAmount && (await mails(admin)).some((m) => m.subject.includes('đã bị hủy') && m.subject.includes(cb.j.data.code)), [ctc.j, after.j.data?.status]);
@@ -231,7 +231,7 @@ const mails = async (admin) => (await call('GET', '/admin/mails', null, admin)).
     await call('POST', `/trips/${today.id}/holds`, { seatIds: [ts.seatId] }, khach);
     const tb = await call('POST', '/bookings', { tripId: today.id, seatIds: [ts.seatId], pickupStopId: td.route.stops.find((x) => x.type !== 'DROPOFF').id, dropoffStopId: td.route.stops.find((x) => x.type === 'DROPOFF').id, contactName: 'Khách hàng mẫu', contactPhone: '0900000003', contactEmail: 'khach@example.com' }, khach);
     const tp = await call('POST', '/payments', { bookingCode: tb.j.data.code }, khach);
-    await call('GET', `/payments/mock/pay?txnRef=${tp.j.data.txnRef}&amount=${tp.j.data.amount}&result=success`);
+    await call('GET', `/payments/mock/pay?txnRef=${tp.j.data.txnRef}&amount=${tp.j.data.amount}&result=success`, null, khach);
     let got = false;
     for (let i = 0; i < 14 && !got; i++) {
       await new Promise((r) => setTimeout(r, 5000));

@@ -16,24 +16,15 @@ export class PaymentService {
   ) {}
 
   async create(bookingCode: string, userId: number, ipAddr: string) {
-    const booking = await this.booking.getPayable(bookingCode, userId);
-    const txnRef = `${booking.code}-${Date.now()}`;
-    await this.prisma.payment.create({
-      data: { bookingId: booking.id, provider: this.provider.name, txnRef, amount: booking.totalAmount },
-    });
-    const paymentUrl = this.provider.createPaymentUrl({
-      txnRef,
-      amount: booking.totalAmount,
-      orderInfo: `Thanh toan ve ${booking.code}`,
-      ipAddr,
-      expiresAt: booking.expiresAt,
-    });
+    const { booking, txnRef, paymentUrl } = await this.booking.getOrCreatePayment(bookingCode, userId, this.provider.name, (ref, b) =>
+      this.provider.createPaymentUrl({ txnRef: ref, amount: b.totalAmount, orderInfo: `Thanh toan ve ${b.code}`, ipAddr, expiresAt: b.expiresAt }),
+    );
     return { paymentUrl, txnRef, amount: booking.totalAmount, expiresAt: booking.expiresAt, provider: this.provider.name };
   }
 
   /**
-   * Xử lý kết quả cổng thanh toán gửi về. Gọi nhiều lần với cùng giao dịch vẫn cho cùng kết quả (idempotent):
-   * chỉ lần đầu chuyển Payment từ PENDING sang SUCCESS/FAILED mới được xử lý tiếp (khó khăn #14).
+   * Xử lý kết quả cổng thanh toán gửi về. Gọi nhiều lần với cùng giao dịch vẫn cho cùng kết quả (idempotent).
+   * Tiền về thì giao hết cho BookingService.settlePayment: ghi giao dịch và đơn trong cùng một transaction.
    */
   async handleCallback(params: Record<string, string>) {
     const result = this.provider.verifyCallback(params);
@@ -42,26 +33,47 @@ export class PaymentService {
     if (payment.amount !== result.amount) {
       throw new AppException(ErrorCode.PAYMENT_AMOUNT_MISMATCH, 'Số tiền không khớp với đơn', HttpStatus.BAD_REQUEST);
     }
-
-    const newStatus = result.success ? PaymentStatus.SUCCESS : PaymentStatus.FAILED;
-    const claimed = await this.prisma.payment.updateMany({
-      where: { id: payment.id, status: PaymentStatus.PENDING },
-      data: {
-        status: newStatus,
-        paidAt: result.success ? new Date() : null,
-        rawData: params as Prisma.InputJsonValue,
-      },
-    });
-    if (claimed.count === 0) {
-      this.logger.log(`Bỏ qua callback lặp lại của giao dịch ${payment.txnRef}`);
-      return { bookingCode: payment.booking.code, paymentStatus: payment.status, duplicate: true };
-    }
+    const bookingCode = payment.booking.code;
 
     if (!result.success) {
       // Đơn vẫn chờ thanh toán: khách có thể thử lại tới khi hết hạn.
-      return { bookingCode: payment.booking.code, paymentStatus: newStatus };
+      const claimed = await this.prisma.payment.updateMany({
+        where: { id: payment.id, status: PaymentStatus.PENDING },
+        data: { status: PaymentStatus.FAILED, rawData: params as Prisma.InputJsonValue },
+      });
+      if (claimed.count) return { bookingCode, paymentStatus: PaymentStatus.FAILED };
+      const now = await this.prisma.payment.findUniqueOrThrow({ where: { id: payment.id }, select: { status: true } });
+      return { bookingCode, paymentStatus: now.status, duplicate: true };
     }
-    const booking = await this.booking.confirmPaid(payment.bookingId);
-    return { bookingCode: booking.code, paymentStatus: newStatus, bookingStatus: booking.status };
+
+    const r = await this.booking.settlePayment(payment.id, params as Prisma.InputJsonValue);
+    if (r.duplicate) this.logger.log(`Bỏ qua callback lặp lại của giao dịch ${payment.txnRef}`);
+    return { bookingCode, paymentStatus: r.paymentStatus, bookingStatus: r.booking.status, ...(r.duplicate ? { duplicate: true } : {}) };
+  }
+
+  /** Cổng giả lập: chỉ chủ đơn mới được bấm thanh toán cho đơn của mình */
+  async assertOwner(txnRef: string, userId: number) {
+    const p = await this.prisma.payment.findUnique({ where: { txnRef }, select: { booking: { select: { userId: true } } } });
+    if (!p || p.booking.userId !== userId) throw notFound('giao dịch');
+  }
+
+  /** Các khoản tiền đã nhận nhưng không dùng cho đơn (trả trùng, đơn đã hủy), phải hoàn riêng cho khách */
+  refundDue() {
+    return this.prisma.payment.findMany({
+      where: { status: PaymentStatus.REFUND_DUE },
+      select: {
+        id: true, txnRef: true, provider: true, amount: true, paidAt: true,
+        booking: { select: { code: true, status: true, contactName: true, contactPhone: true } },
+      },
+      orderBy: { id: 'asc' },
+      take: 200,
+    });
+  }
+
+  /** Quản trị xác nhận đã chuyển tiền hoàn cho khách (hoàn tự động qua cổng chưa làm) */
+  async markRefunded(id: number) {
+    const r = await this.prisma.payment.updateMany({ where: { id, status: PaymentStatus.REFUND_DUE }, data: { status: PaymentStatus.REFUNDED } });
+    if (!r.count) throw notFound('khoản cần hoàn');
+    return { id, status: PaymentStatus.REFUNDED };
   }
 }

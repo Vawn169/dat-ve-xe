@@ -16,6 +16,16 @@ export function PaymentResult() {
       />
     );
   }
+  if (status === 'refund') {
+    return (
+      <Result
+        status="info"
+        title="Đã nhận tiền, đang chờ hoàn tiền"
+        subTitle={`Đơn ${code} không dùng được khoản thanh toán này (ghế không còn, đơn đã hủy hoặc đã thanh toán trước đó). Tiền sẽ được hoàn lại, vui lòng không thanh toán lại.`}
+        extra={<Link className="btn-primary" to={`/ho-tro?ve=${code}`}>Liên hệ hỗ trợ</Link>}
+      />
+    );
+  }
   return (
     <Result
       status="warning"

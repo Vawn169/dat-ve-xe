@@ -5,6 +5,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { BookingChannel, BookingStatus, Gender, PaymentStatus, Prisma, Role, StopType, TripSeatStatus, TripStatus } from '@prisma/client';
 import { AuthUser } from '../common/decorators/auth.decorators';
 import { AppException, ErrorCode, notFound } from '../common/errors';
+import { escapeHtml } from '../common/html';
 import { generateTicketCode, maskPhone } from '../common/ticket-code';
 import { CouponsService } from '../coupons/coupons.module';
 import { MailService, mailLayout } from '../mail/mail.service';
@@ -148,17 +149,10 @@ export class BookingService {
       { actorId: staffId, ownerId: null, channel: BookingChannel.COUNTER, soldById: staffId },
     );
     const booking = await this.prisma.booking.findUniqueOrThrow({ where: { code: view.code } });
-    await this.prisma.payment.create({
-      data: {
-        bookingId: booking.id,
-        provider: 'cash',
-        txnRef: `${booking.code}-CASH`,
-        amount: booking.totalAmount,
-        status: PaymentStatus.SUCCESS,
-        paidAt: new Date(),
-      },
+    const payment = await this.prisma.payment.create({
+      data: { bookingId: booking.id, provider: 'cash', txnRef: `${booking.code}-CASH`, amount: booking.totalAmount },
     });
-    return this.confirmPaid(booking.id);
+    return (await this.settlePayment(payment.id)).booking;
   }
 
   private async createInternal(
@@ -217,36 +211,43 @@ export class BookingService {
     const expiresAt = new Date(Date.now() + this.paymentTtl * 1000);
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const booking = await this.prisma.booking.create({
-          data: {
-            code: generateTicketCode(),
-            userId: opts.ownerId,
-            soldById: opts.soldById,
-            channel: opts.channel,
-            tripId: dto.tripId,
-            pickupStopId: dto.pickupStopId,
-            dropoffStopId: dto.dropoffStopId,
-            contactName: dto.contactName,
-            contactPhone: dto.contactPhone,
-            contactEmail: dto.contactEmail.toLowerCase(),
-            couponId: quote?.coupon.id,
-            discountAmount: quote?.discount ?? 0,
-            totalAmount: subtotal - (quote?.discount ?? 0),
-            expiresAt,
-            items: {
-              create: tripSeats.map((ts) => {
-                const p = passengerOf(ts.seatId);
-                return {
-                  tripSeatId: ts.id,
-                  price: trip.basePrice + ts.seat.priceExtra,
-                  passengerName: p?.name || dto.contactName,
-                  gender: p?.gender,
-                  age: p?.age,
-                };
-              }),
+        const booking = await this.prisma.$transaction(async (tx) => {
+          // Giữ lượt mã ngay khi tạo đơn: khách không bị báo "hết lượt" sau khi đã trả tiền
+          if (quote && !(await this.coupons.reserve(tx, quote.coupon.id))) {
+            throw new AppException(ErrorCode.COUPON_INVALID, 'Mã giảm giá đã hết lượt sử dụng', HttpStatus.BAD_REQUEST);
+          }
+          return tx.booking.create({
+            data: {
+              code: generateTicketCode(),
+              userId: opts.ownerId,
+              soldById: opts.soldById,
+              channel: opts.channel,
+              tripId: dto.tripId,
+              pickupStopId: dto.pickupStopId,
+              dropoffStopId: dto.dropoffStopId,
+              contactName: dto.contactName,
+              contactPhone: dto.contactPhone,
+              contactEmail: dto.contactEmail.toLowerCase(),
+              couponId: quote?.coupon.id,
+              couponReserved: !!quote,
+              discountAmount: quote?.discount ?? 0,
+              totalAmount: subtotal - (quote?.discount ?? 0),
+              expiresAt,
+              items: {
+                create: tripSeats.map((ts) => {
+                  const p = passengerOf(ts.seatId);
+                  return {
+                    tripSeatId: ts.id,
+                    price: trip.basePrice + ts.seat.priceExtra,
+                    passengerName: p?.name || dto.contactName,
+                    gender: p?.gender,
+                    age: p?.age,
+                  };
+                }),
+              },
             },
-          },
-          include: BOOKING_INCLUDE,
+            include: BOOKING_INCLUDE,
+          });
         });
         return this.view(booking);
       } catch (e) {
@@ -258,45 +259,85 @@ export class BookingService {
   }
 
   /**
-   * Gọi khi thanh toán thành công. Ghi ghế thành SOLD bằng câu lệnh cập nhật có điều kiện
-   * (chỉ ghế còn AVAILABLE) trong transaction; thiếu ghế nào thì hủy cả transaction → NEEDS_REFUND.
-   * Thành công thì gửi email vé có mã QR (F14).
+   * Xử lý MỘT khoản tiền đã về (cổng thanh toán báo thành công, hoặc thu tiền mặt).
+   * Trạng thái giao dịch, đơn, ghế và lượt mã giảm giá cùng nằm trong một transaction có khóa dòng đơn:
+   *  - hai thông báo đến cùng lúc phải xếp hàng, không ghi đè kết quả của nhau;
+   *  - server dừng giữa chừng thì không có gì được ghi, cổng báo lại lần sau vẫn xử lý được.
+   * Đơn đã thanh toán hoặc đã hủy: giao dịch chuyển REFUND_DUE (hoàn riêng), đơn giữ nguyên.
+   * Đơn hợp lệ nhưng ghế, chuyến hoặc lượt mã không còn: đơn chuyển NEEDS_REFUND.
    */
-  async confirmPaid(bookingId: number) {
-    const booking = await this.prisma.booking.findUnique({ where: { id: bookingId }, include: BOOKING_INCLUDE });
-    if (!booking) throw notFound('đơn đặt vé');
-    if (booking.status === BookingStatus.PAID) return this.view(booking);
+  async settlePayment(paymentId: number, rawData?: Prisma.InputJsonValue) {
+    const { bookingId } = await this.prisma.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { bookingId: true } });
 
-    const tripSeatIds = booking.items.map((i) => i.tripSeatId);
+    const result = await this.prisma.$transaction(
+      async (tx) => {
+        await this.lockBooking(tx, bookingId);
+        const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId } });
+        // FAILED rồi mới SUCCESS: khách thử lại trên cùng link, tiền đã về nên vẫn phải ghi nhận
+        if (payment.status !== PaymentStatus.PENDING && payment.status !== PaymentStatus.FAILED) {
+          return { duplicate: true, paymentStatus: payment.status };
+        }
+        const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, include: BOOKING_INCLUDE });
+        const finishPayment = (status: PaymentStatus) => tx.payment.update({ where: { id: paymentId }, data: { status, paidAt: new Date(), rawData } });
+
+        // Đơn vừa quá hạn mà tiền mới về: vẫn giao vé nếu ghế còn
+        const waiting = booking.status === BookingStatus.PENDING_PAYMENT || booking.status === BookingStatus.EXPIRED;
+        if (!waiting) {
+          await finishPayment(PaymentStatus.REFUND_DUE);
+          return { duplicate: false, paymentStatus: PaymentStatus.REFUND_DUE };
+        }
+
+        const ids = booking.items.map((i) => i.tripSeatId);
+        const seats = await tx.$queryRaw<{ status: string }[]>(
+          Prisma.sql`SELECT status::text AS status FROM trip_seats WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`,
+        );
+        const seatsOk = seats.length === ids.length && seats.every((x) => x.status === TripSeatStatus.AVAILABLE);
+        const tripOk = booking.trip.status === TripStatus.SCHEDULED;
+        const couponOk = !booking.couponId || booking.couponReserved || (seatsOk && tripOk && (await this.coupons.reserve(tx, booking.couponId)));
+
+        await finishPayment(PaymentStatus.SUCCESS);
+        if (seatsOk && tripOk && couponOk) {
+          await tx.tripSeat.updateMany({ where: { id: { in: ids } }, data: { status: TripSeatStatus.SOLD, bookingId } });
+          await tx.booking.update({ where: { id: bookingId }, data: { status: BookingStatus.PAID, couponReserved: !!booking.couponId } });
+        } else {
+          await tx.booking.update({ where: { id: bookingId }, data: { status: BookingStatus.NEEDS_REFUND } });
+          await this.coupons.release(tx, booking);
+        }
+        return { duplicate: false, paymentStatus: PaymentStatus.SUCCESS };
+      },
+      { maxWait: 10_000, timeout: 20_000 },
+    );
+
+    const booking = await this.prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, include: BOOKING_INCLUDE });
+    if (!result.duplicate) await this.afterSettle(booking, result.paymentStatus);
+    return { ...result, booking: this.view(booking) };
+  }
+
+  /** Việc phụ sau khi đã ghi nhận tiền. Lỗi ở đây không được làm hỏng kết quả trả về cho cổng thanh toán. */
+  private async afterSettle(booking: BookingFull, paymentStatus: PaymentStatus) {
     const seatIds = booking.items.map((i) => i.tripSeat.seatId);
-    let status: BookingStatus;
     try {
-      await this.prisma.$transaction(async (tx) => {
-        const res = await tx.tripSeat.updateMany({
-          where: { id: { in: tripSeatIds }, status: TripSeatStatus.AVAILABLE },
-          data: { status: TripSeatStatus.SOLD, bookingId: booking.id },
-        });
-        if (res.count !== tripSeatIds.length) throw new SeatConflictError();
-        await tx.booking.update({ where: { id: booking.id }, data: { status: BookingStatus.PAID } });
-        if (booking.couponId) await tx.coupon.update({ where: { id: booking.couponId }, data: { usedCount: { increment: 1 } } });
-      });
-      status = BookingStatus.PAID;
+      if (paymentStatus === PaymentStatus.REFUND_DUE) {
+        this.logger.warn(`Đơn ${booking.code} (${booking.status}) nhận thêm tiền → giao dịch cần hoàn riêng`);
+      } else if (booking.status === BookingStatus.PAID) {
+        await this.holds.forceRelease(booking.tripId, seatIds);
+        this.gateway.emitSeats(booking.tripId, seatIds, 'SOLD');
+        await this.sendTicketEmail(booking);
+      } else if (booking.status === BookingStatus.NEEDS_REFUND) {
+        this.logger.warn(`Đơn ${booking.code} đã thanh toán nhưng không giao được vé → cần hoàn tiền`);
+        if (booking.userId) {
+          const released = await this.holds.release(booking.tripId, seatIds, booking.userId);
+          this.gateway.emitSeats(booking.tripId, released, 'AVAILABLE');
+        }
+      }
     } catch (e) {
-      if (!(e instanceof SeatConflictError)) throw e;
-      await this.prisma.booking.update({ where: { id: booking.id }, data: { status: BookingStatus.NEEDS_REFUND } });
-      status = BookingStatus.NEEDS_REFUND;
-      this.logger.warn(`Đơn ${booking.code} đã thanh toán nhưng ghế không còn → cần hoàn tiền`);
+      this.logger.error(`Việc phụ sau thanh toán của đơn ${booking.code} lỗi: ${e instanceof Error ? e.message : e}`);
     }
+  }
 
-    if (status === BookingStatus.PAID) {
-      await this.holds.forceRelease(booking.tripId, seatIds);
-      this.gateway.emitSeats(booking.tripId, seatIds, 'SOLD');
-      await this.sendTicketEmail({ ...booking, status });
-    } else if (booking.userId) {
-      const released = await this.holds.release(booking.tripId, seatIds, booking.userId);
-      this.gateway.emitSeats(booking.tripId, released, 'AVAILABLE');
-    }
-    return this.view({ ...booking, status });
+  /** Khóa dòng đơn tới hết transaction: mọi thao tác đổi trạng thái đơn phải gọi trước khi đọc lại đơn */
+  private async lockBooking(tx: Prisma.TransactionClient, bookingId: number) {
+    await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${bookingId} FOR UPDATE`;
   }
 
   private async sendTicketEmail(b: BookingFull, title = 'Vé điện tử', note = '') {
@@ -337,16 +378,51 @@ export class BookingService {
   }
 
   async cancel(code: string, user: AuthUser, fullRefund = false) {
-    const booking = await this.findManaged(code, user);
-    const seatIds = booking.items.map((i) => i.tripSeat.seatId);
+    const { id } = await this.findManaged(code, user);
     const isAdmin = user.role === Role.ADMIN || user.role === Role.STAFF;
 
-    if (booking.status === BookingStatus.PENDING_PAYMENT) {
-      const updated = await this.prisma.booking.update({
-        where: { id: booking.id },
-        data: { status: BookingStatus.CANCELLED, cancelledAt: new Date() },
-        include: BOOKING_INCLUDE,
-      });
+    // Khóa đơn rồi mới đọc trạng thái: không hủy dựa trên dữ liệu cũ khi tiền vừa về
+    const { booking, updated, quote } = await this.prisma.$transaction(
+      async (tx) => {
+        await this.lockBooking(tx, id);
+        const booking = await tx.booking.findUniqueOrThrow({ where: { id }, include: BOOKING_INCLUDE });
+
+        if (booking.status === BookingStatus.PENDING_PAYMENT) {
+          await this.coupons.release(tx, booking);
+          const updated = await tx.booking.update({
+            where: { id },
+            data: { status: BookingStatus.CANCELLED, cancelledAt: new Date() },
+            include: BOOKING_INCLUDE,
+          });
+          return { booking, updated, quote: null };
+        }
+
+        if (booking.status !== BookingStatus.PAID && booking.status !== BookingStatus.NEEDS_REFUND) {
+          throw new AppException(ErrorCode.BOOKING_NOT_CANCELLABLE, 'Vé ở trạng thái này không hủy được', HttpStatus.CONFLICT);
+        }
+        const quote =
+          (isAdmin && fullRefund) || booking.status === BookingStatus.NEEDS_REFUND
+            ? { allowed: true, feePercent: 0, fee: 0, refund: booking.totalAmount }
+            : quoteCancel(booking.totalAmount, booking.trip.departAt);
+        if (!quote.allowed) {
+          throw new AppException(ErrorCode.BOOKING_NOT_CANCELLABLE, 'Đã quá thời hạn hủy vé theo chính sách', HttpStatus.CONFLICT, quote);
+        }
+        await tx.tripSeat.updateMany({ where: { bookingId: id }, data: { status: TripSeatStatus.AVAILABLE, bookingId: null } });
+        // Chỉ giao dịch dùng cho đơn này (tối đa 1). Khoản trả thừa REFUND_DUE được hoàn riêng, không gộp vào đây.
+        await tx.payment.updateMany({ where: { bookingId: id, status: PaymentStatus.SUCCESS }, data: { status: PaymentStatus.REFUNDED } });
+        await this.coupons.release(tx, booking);
+        const updated = await tx.booking.update({
+          where: { id },
+          data: { status: BookingStatus.CANCELLED, cancelledAt: new Date(), refundAmount: quote.refund },
+          include: BOOKING_INCLUDE,
+        });
+        return { booking, updated, quote };
+      },
+      { maxWait: 10_000, timeout: 20_000 },
+    );
+    const seatIds = booking.items.map((i) => i.tripSeat.seatId);
+
+    if (!quote) {
       if (booking.userId) {
         const released = await this.holds.release(booking.tripId, seatIds, booking.userId);
         this.gateway.emitSeats(booking.tripId, released, 'AVAILABLE');
@@ -354,25 +430,6 @@ export class BookingService {
       return this.view(updated);
     }
 
-    if (booking.status !== BookingStatus.PAID && booking.status !== BookingStatus.NEEDS_REFUND) {
-      throw new AppException(ErrorCode.BOOKING_NOT_CANCELLABLE, 'Vé ở trạng thái này không hủy được', HttpStatus.CONFLICT);
-    }
-    const quote =
-      (isAdmin && fullRefund) || booking.status === BookingStatus.NEEDS_REFUND
-        ? { allowed: true, feePercent: 0, fee: 0, refund: booking.totalAmount }
-        : quoteCancel(booking.totalAmount, booking.trip.departAt);
-    if (!quote.allowed) {
-      throw new AppException(ErrorCode.BOOKING_NOT_CANCELLABLE, 'Đã quá thời hạn hủy vé theo chính sách', HttpStatus.CONFLICT, quote);
-    }
-    const updated = await this.prisma.$transaction(async (tx) => {
-      await tx.tripSeat.updateMany({ where: { bookingId: booking.id }, data: { status: TripSeatStatus.AVAILABLE, bookingId: null } });
-      await tx.payment.updateMany({ where: { bookingId: booking.id, status: PaymentStatus.SUCCESS }, data: { status: PaymentStatus.REFUNDED } });
-      return tx.booking.update({
-        where: { id: booking.id },
-        data: { status: BookingStatus.CANCELLED, cancelledAt: new Date(), refundAmount: quote.refund },
-        include: BOOKING_INCLUDE,
-      });
-    });
     this.gateway.emitSeats(booking.tripId, seatIds, 'AVAILABLE');
     if (booking.contactEmail) {
       await this.mail.send({
@@ -380,7 +437,7 @@ export class BookingService {
         subject: `Đã hủy vé ${booking.code}`,
         html: mailLayout(
           'Xác nhận hủy vé',
-          `<p>Vé <b>${booking.code}</b> (${booking.trip.route.originCity} → ${booking.trip.route.destinationCity}, ${vnTime(booking.trip.departAt)} ${vnDate(booking.trip.departAt)}) đã được hủy.</p>
+          `<p>Vé <b>${booking.code}</b> (${escapeHtml(booking.trip.route.originCity)} → ${escapeHtml(booking.trip.route.destinationCity)}, ${vnTime(booking.trip.departAt)} ${vnDate(booking.trip.departAt)}) đã được hủy.</p>
 <p>Phí hủy: ${vnd(quote.fee)} (${quote.feePercent}%). Số tiền hoàn: <b>${vnd(quote.refund)}</b>, hoàn về phương thức đã thanh toán.</p>`,
         ),
       });
@@ -426,6 +483,11 @@ export class BookingService {
     const oldSeatIds = booking.items.map((i) => i.tripSeat.seatId);
     try {
       await this.prisma.$transaction(async (tx) => {
+        await this.lockBooking(tx, booking.id);
+        const current = await tx.booking.findUniqueOrThrow({ where: { id: booking.id }, select: { status: true, tripId: true } });
+        if (current.status !== BookingStatus.PAID || current.tripId !== oldTripId) {
+          throw new AppException(ErrorCode.NOT_CHANGEABLE, 'Vé vừa được thay đổi, vui lòng tải lại trang', HttpStatus.CONFLICT);
+        }
         const res = await tx.tripSeat.updateMany({
           where: { id: { in: newSeats.map((s) => s.id) }, status: TripSeatStatus.AVAILABLE },
           data: { status: TripSeatStatus.SOLD, bookingId: booking.id },
@@ -551,12 +613,16 @@ export class BookingService {
     const trip = await this.prisma.trip.findUnique({ where: { id: tripId }, include: { route: true } });
     if (!trip) throw notFound('chuyến');
     if (trip.status !== TripStatus.SCHEDULED) throw new AppException(ErrorCode.CONFLICT, 'Chuyến không ở trạng thái có thể hủy', HttpStatus.CONFLICT);
-    const bookings = await this.prisma.booking.findMany({
-      where: { tripId, status: { in: [BookingStatus.PAID, BookingStatus.PENDING_PAYMENT] } },
-    });
-    await this.prisma.$transaction(async (tx) => {
+    const bookings = await this.prisma.$transaction(async (tx) => {
       await tx.trip.update({ where: { id: tripId }, data: { status: TripStatus.CANCELLED } });
+      // Khóa mọi đơn của chuyến rồi mới đọc: đơn vừa trả tiền vẫn được hoàn, tiền về sau đó sẽ thấy chuyến đã hủy
+      await tx.$queryRaw`SELECT id FROM bookings WHERE trip_id = ${tripId} ORDER BY id FOR UPDATE`;
+      const bookings = await tx.booking.findMany({
+        where: { tripId, status: { in: [BookingStatus.PAID, BookingStatus.PENDING_PAYMENT] } },
+        orderBy: { id: 'asc' },
+      });
       for (const b of bookings) {
+        await this.coupons.release(tx, b);
         await tx.booking.update({
           where: { id: b.id },
           data: { status: BookingStatus.CANCELLED, cancelledAt: new Date(), refundAmount: b.status === BookingStatus.PAID ? b.totalAmount : null },
@@ -564,7 +630,8 @@ export class BookingService {
         await tx.payment.updateMany({ where: { bookingId: b.id, status: PaymentStatus.SUCCESS }, data: { status: PaymentStatus.REFUNDED } });
       }
       await tx.tripSeat.updateMany({ where: { tripId, status: TripSeatStatus.SOLD }, data: { status: TripSeatStatus.AVAILABLE, bookingId: null } });
-    });
+      return bookings;
+    }, { maxWait: 10_000, timeout: 60_000 });
     let emailed = 0;
     for (const b of bookings) {
       if (!b.contactEmail) continue;
@@ -573,7 +640,7 @@ export class BookingService {
         subject: `Chuyến xe của bạn đã bị hủy – vé ${b.code}`,
         html: mailLayout(
           'Thông báo hủy chuyến',
-          `<p>Xin lỗi ${b.contactName}, chuyến <b>${trip.route.originCity} → ${trip.route.destinationCity}</b> lúc <b>${vnTime(trip.departAt)} ${vnDate(trip.departAt)}</b> đã bị nhà xe hủy.</p>
+          `<p>Xin lỗi ${escapeHtml(b.contactName)}, chuyến <b>${escapeHtml(trip.route.originCity)} → ${escapeHtml(trip.route.destinationCity)}</b> lúc <b>${vnTime(trip.departAt)} ${vnDate(trip.departAt)}</b> đã bị nhà xe hủy.</p>
 <p>Vé <b>${b.code}</b> được hoàn <b>${b.status === BookingStatus.PAID ? vnd(b.totalAmount) : '0đ (chưa thanh toán)'}</b> về phương thức đã thanh toán. Bạn có thể đặt chuyến khác trên website.</p>`,
         ),
       });
@@ -582,14 +649,34 @@ export class BookingService {
     return { tripId, cancelledBookings: bookings.length, emailed };
   }
 
-  /** Dùng cho module thanh toán: lấy đơn của chính người dùng để tạo thanh toán. */
-  async getPayable(code: string, userId: number) {
-    const booking = await this.prisma.booking.findUnique({ where: { code } });
-    if (!booking || booking.userId !== userId) throw notFound('vé');
-    if (booking.status !== BookingStatus.PENDING_PAYMENT || booking.expiresAt <= new Date()) {
-      throw new AppException(ErrorCode.BOOKING_NOT_PAYABLE, 'Đơn không còn ở trạng thái chờ thanh toán hoặc đã hết hạn', HttpStatus.CONFLICT);
-    }
-    return booking;
+  /**
+   * Dùng cho module thanh toán: lấy giao dịch đang chờ của đơn, chưa có thì tạo mới.
+   * Khách đóng trang rồi bấm thanh toán lại sẽ nhận đúng link cũ, nên mỗi đơn chỉ có 1 link còn hiệu lực.
+   * Đơn được khóa để bấm nhiều lần cùng lúc cũng không sinh thêm giao dịch.
+   */
+  async getOrCreatePayment(code: string, userId: number, provider: string, makeUrl: (txnRef: string, b: { code: string; totalAmount: number; expiresAt: Date }) => string) {
+    const found = await this.prisma.booking.findUnique({ where: { code } });
+    if (!found || found.userId !== userId) throw notFound('vé');
+    return this.prisma.$transaction(
+      async (tx) => {
+        await this.lockBooking(tx, found.id);
+        const booking = await tx.booking.findUniqueOrThrow({ where: { id: found.id } });
+        if (booking.status !== BookingStatus.PENDING_PAYMENT || booking.expiresAt <= new Date()) {
+          throw new AppException(ErrorCode.BOOKING_NOT_PAYABLE, 'Đơn không còn ở trạng thái chờ thanh toán hoặc đã hết hạn', HttpStatus.CONFLICT);
+        }
+        const old = await tx.payment.findFirst({
+          where: { bookingId: booking.id, provider, status: PaymentStatus.PENDING, amount: booking.totalAmount, paymentUrl: { not: null } },
+          orderBy: { id: 'desc' },
+        });
+        if (old?.paymentUrl) return { booking, txnRef: old.txnRef, paymentUrl: old.paymentUrl };
+
+        const txnRef = `${booking.code}-${Date.now()}`;
+        const paymentUrl = makeUrl(txnRef, booking);
+        await tx.payment.create({ data: { bookingId: booking.id, provider, txnRef, amount: booking.totalAmount, paymentUrl } });
+        return { booking, txnRef, paymentUrl };
+      },
+      { maxWait: 10_000, timeout: 20_000 },
+    );
   }
 
   // ---------------- Tác vụ tự động ----------------
@@ -614,8 +701,8 @@ export class BookingService {
         subject: `Nhắc lịch: ${vnTime(b.trip.departAt)} hôm nay xe chạy – vé ${b.code}`,
         html: mailLayout(
           'Nhắc lịch khởi hành',
-          `<p>Xin chào ${b.contactName}, chuyến <b>${b.trip.route.originCity} → ${b.trip.route.destinationCity}</b> của bạn khởi hành lúc <b>${vnTime(b.trip.departAt)}</b>.</p>
-<p>Điểm đón: <b>${b.pickupStop.name}</b> – ${b.pickupStop.address}. Vui lòng có mặt trước 30 phút và mang theo mã vé <b>${b.code}</b>.</p>`,
+          `<p>Xin chào ${escapeHtml(b.contactName)}, chuyến <b>${escapeHtml(b.trip.route.originCity)} → ${escapeHtml(b.trip.route.destinationCity)}</b> của bạn khởi hành lúc <b>${vnTime(b.trip.departAt)}</b>.</p>
+<p>Điểm đón: <b>${escapeHtml(b.pickupStop.name)}</b> – ${escapeHtml(b.pickupStop.address)}. Vui lòng có mặt trước 30 phút và mang theo mã vé <b>${b.code}</b>.</p>`,
         ),
       });
       await this.prisma.booking.update({ where: { id: b.id }, data: { reminderSentAt: new Date() } });
@@ -626,11 +713,24 @@ export class BookingService {
   /** Đơn chờ thanh toán quá hạn → EXPIRED (ghế giữ trong Redis tự hết hạn) */
   @Cron(CronExpression.EVERY_MINUTE)
   async expirePending() {
-    const r = await this.prisma.booking.updateMany({
-      where: { status: BookingStatus.PENDING_PAYMENT, expiresAt: { lt: new Date() } },
-      data: { status: BookingStatus.EXPIRED },
+    const now = new Date();
+    const due = await this.prisma.booking.findMany({
+      where: { status: BookingStatus.PENDING_PAYMENT, expiresAt: { lt: now } },
+      select: { id: true, couponId: true },
+      take: 500,
     });
-    return r.count;
+    let expired = 0;
+    for (const b of due) {
+      expired += await this.prisma.$transaction(async (tx) => {
+        const r = await tx.booking.updateMany({
+          where: { id: b.id, status: BookingStatus.PENDING_PAYMENT, expiresAt: { lt: now } },
+          data: { status: BookingStatus.EXPIRED },
+        });
+        if (r.count) await this.coupons.release(tx, b);
+        return r.count;
+      });
+    }
+    return expired;
   }
 
   // ---------------- Hàm phụ ----------------

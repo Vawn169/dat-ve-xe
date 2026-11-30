@@ -11,7 +11,8 @@ docker compose up -d
 cd backend
 cp .env.example .env
 npm install
-npx prisma migrate dev
+npm run secrets
+npx prisma migrate deploy
 npm run db:seed
 npm run start:dev
 ```
@@ -27,6 +28,25 @@ docker run -d --name datve-redis -p 6379:6379 redis:7
 - Tài liệu API (Swagger, thử gọi trực tiếp): http://localhost:3000/api/docs
 - Kiểm tra server + database: http://localhost:3000/api/health
 - Tài khoản mẫu sau khi seed: `admin@example.com`, `staff@example.com`, `khach@example.com` – mật khẩu là `SEED_PASSWORD` trong `.env`.
+
+### Khóa bí mật (bắt buộc)
+
+- `npm run secrets` tự sinh `JWT_SECRET`, `PAYMENT_SECRET`, `CHATBOT_TOOL_KEY` ngẫu nhiên vào `.env` (không in ra màn hình, chỉ thay khóa còn trống hoặc yếu).
+- Server **không khởi động** nếu khóa thiếu, ngắn hơn 32 ký tự, trùng giá trị mẫu, quá dễ đoán hoặc giống nhau.
+- **Mỗi nơi triển khai phải có bộ khóa riêng.** Không chép `.env` giữa các máy, không gửi qua chat, không commit. Nghi bị lộ thì chạy `npm run secrets -- --force` rồi khởi động lại server; mọi người phải đăng nhập lại.
+- Cổng thanh toán giả lập (`PAYMENT_PROVIDER=mock`) bị chặn khi `NODE_ENV=production` hoặc `APP_URL`/`FRONTEND_URL` không phải localhost, vì ai cũng "trả tiền" được mà không mất tiền. Chỉ đặt `ALLOW_PUBLIC_MOCK_PAYMENT=true` khi demo, không dùng để bán vé thật.
+
+### Cập nhật bản mới về máy đã cài sẵn
+
+```bash
+cd backend
+npm install
+npm run secrets
+npx prisma migrate deploy
+npx prisma generate
+```
+
+Sao lưu database trước khi chạy migration, rồi khởi động lại server.
 
 ### Chạy frontend (mở terminal thứ hai, backend phải đang chạy)
 
@@ -117,13 +137,22 @@ Mở Pull Request vào `develop`, điền mẫu PR, chờ CI xanh và 1 người
 7. Cổng thanh toán gọi `GET /api/payments/callback` → ghế chuyển SOLD, đơn PAID
 8. `GET /api/bookings/me`, `POST /api/bookings/lookup`, `POST /api/bookings/:code/cancel`
 
-Khi `PAYMENT_PROVIDER=mock`, mở `paymentUrl` và thêm `&result=success` (hoặc `fail`) để giả lập thanh toán.
+Khi `PAYMENT_PROVIDER=mock`, frontend không mở `paymentUrl` mà mở trang `/thanh-toan`. Trang này gọi `GET /api/payments/mock/pay?txnRef=...&amount=...&result=success` (hoặc `fail`) kèm token của chủ đơn. Mở thẳng `paymentUrl` trên trình duyệt sẽ báo chưa đăng nhập (401).
+
+**Quy tắc tiền và mã giảm giá**
+
+- Đơn đang có giao dịch chờ thì `POST /api/payments` trả lại đúng link đó, không tạo giao dịch mới. Mỗi đơn có tối đa 1 giao dịch `SUCCESS` (có chỉ mục duy nhất trong database).
+- Tiền về mà không dùng được cho đơn (trả trùng, đơn đã hủy) → giao dịch `REFUND_DUE`. Admin xem ở `GET /api/payments/refund-due`, **tự chuyển tiền trả khách** rồi xác nhận bằng `POST /api/payments/:id/refunded`.
+- Lượt dùng mã giảm giá được giữ ngay khi tạo đơn, trả lại 1 lần khi đơn bị hủy (kể cả đã thanh toán), hết hạn hoặc không giao được vé.
 
 ## Kiểm thử
 
 ```bash
-npm test
+npm test           # unit test, không cần database
+npm run test:int   # kiểm thử tích hợp, cần PostgreSQL và Redis đang chạy
 ```
+
+`test:int` tự tạo và chỉ chạy trên database có tên kết thúc bằng `_test` (mặc định `datve_test`) và Redis số 9, không đụng dữ liệu đang dùng. Đổi bằng biến `TEST_DATABASE_URL`, `TEST_REDIS_URL`. Không gọi Google, Facebook, SMTP hay AI thật.
 
 Kiểm thử đồng thời (server chạy với `DISABLE_THROTTLE=true`, đã seed):
 
@@ -133,8 +162,6 @@ npm run test:concurrency
 
 ## Việc còn để ngỏ (TODO)
 
-- Cổng thanh toán thật (VNPay/MoMo sandbox): viết class cài `PaymentProvider` trong `payment/providers/`.
-- Gửi email vé điện tử + mã QR sau khi thanh toán (`BookingService.confirmPaid`).
-- Hoàn tiền thật khi hủy vé; xử lý vé khi hủy chuyến.
-- Quên mật khẩu, refresh token; thống kê doanh thu; tìm kiếm không dấu.
-- Dọn đơn chờ thanh toán đã hết hạn (hiện chỉ hiển thị EXPIRED khi đọc).
+- Chạy thử VNPay với tài khoản sandbox thật (gồm cả việc mở lại link thanh toán đã tạo).
+- Hoàn tiền tự động qua cổng thanh toán (hiện admin tự chuyển tiền rồi xác nhận trên web).
+- Nâng cấp các thư viện mà `npm audit` báo lỗ hổng (làm và kiểm thử riêng, không dùng `npm audit fix --force`).

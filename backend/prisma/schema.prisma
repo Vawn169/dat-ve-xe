@@ -61,6 +61,7 @@ enum PaymentStatus {
   SUCCESS
   FAILED
   REFUNDED
+  REFUND_DUE // tiền đã về nhưng không dùng cho đơn (trả trùng, đơn đã hủy): phải hoàn riêng 100%
 }
 
 enum SupportType {
@@ -86,6 +87,10 @@ model User {
   facebookId      String?          @unique @map("facebook_id")
   role            Role             @default(CUSTOMER)
   isLocked        Boolean          @default(false) @map("is_locked")
+  /// Thời điểm chủ email chứng minh được email là của mình (mã qua email, đặt lại mật khẩu, Google)
+  emailVerifiedAt DateTime?        @map("email_verified_at")
+  /// Tăng lên 1 là mọi token đã cấp hết hiệu lực (khóa tài khoản, đổi mật khẩu…)
+  tokenVersion    Int              @default(0) @map("token_version")
   createdAt       DateTime         @default(now()) @map("created_at")
   updatedAt       DateTime         @updatedAt @map("updated_at")
   bookings        Booking[]        @relation("BookingUser")
@@ -268,6 +273,8 @@ model Booking {
   contactPhone      String         @map("contact_phone")
   contactEmail      String         @map("contact_email")
   couponId          Int?           @map("coupon_id")
+  /// Đơn đang giữ 1 lượt của mã giảm giá (đã tính vào coupons.used_count)
+  couponReserved    Boolean        @default(false) @map("coupon_reserved")
   discountAmount    Int            @default(0) @map("discount_amount")
   totalAmount       Int            @map("total_amount") // đã trừ giảm giá
   status            BookingStatus  @default(PENDING_PAYMENT)
@@ -312,16 +319,18 @@ model BookingItem {
 }
 
 model Payment {
-  id        Int           @id @default(autoincrement())
-  bookingId Int           @map("booking_id")
-  provider  String // mock | vnpay | cash
-  txnRef    String        @unique @map("txn_ref")
-  amount    Int
-  status    PaymentStatus @default(PENDING)
-  rawData   Json?         @map("raw_data")
-  paidAt    DateTime?     @map("paid_at")
-  createdAt DateTime      @default(now()) @map("created_at")
-  booking   Booking       @relation(fields: [bookingId], references: [id])
+  id         Int           @id @default(autoincrement())
+  bookingId  Int           @map("booking_id")
+  provider   String // mock | vnpay | cash
+  txnRef     String        @unique @map("txn_ref")
+  amount     Int
+  status     PaymentStatus @default(PENDING)
+  /// Link thanh toán đã cấp, dùng lại khi khách quay lại thanh toán
+  paymentUrl String?       @map("payment_url") @db.Text
+  rawData    Json?         @map("raw_data")
+  paidAt     DateTime?     @map("paid_at")
+  createdAt  DateTime      @default(now()) @map("created_at")
+  booking    Booking       @relation(fields: [bookingId], references: [id])
 
   @@index([bookingId])
   @@map("payments")
@@ -336,7 +345,7 @@ model Coupon {
   maxDiscount Int?      @map("max_discount")
   minOrder    Int       @default(0) @map("min_order")
   usageLimit  Int?      @map("usage_limit")
-  usedCount   Int       @default(0) @map("used_count")
+  usedCount   Int       @default(0) @map("used_count") // gồm cả lượt đang được đơn chờ thanh toán giữ
   validFrom   DateTime  @map("valid_from")
   validTo     DateTime  @map("valid_to")
   isActive    Boolean   @default(true) @map("is_active")

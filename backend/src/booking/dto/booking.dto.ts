@@ -18,6 +18,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+import { INT4_MAX } from '../../common/validation';
 
 const PHONE = /^0\d{9}$/;
 const PHONE_MSG = 'Số điện thoại phải gồm 10 số và bắt đầu bằng 0';
@@ -28,7 +29,7 @@ export class HoldSeatsDto {
   @ArrayMinSize(1)
   @ArrayMaxSize(10)
   @ArrayUnique()
-  @IsInt({ each: true })
+  @IsInt({ each: true }) @Max(INT4_MAX, { each: true })
   seatIds: number[];
 }
 
@@ -39,16 +40,16 @@ export class PassengerDto {
 }
 
 export class CreateBookingDto {
-  @IsInt() tripId: number;
+  @IsInt() @Max(INT4_MAX) tripId: number;
 
   @IsArray()
   @ArrayMinSize(1)
   @ArrayUnique()
-  @IsInt({ each: true })
+  @IsInt({ each: true }) @Max(INT4_MAX, { each: true })
   seatIds: number[];
 
-  @IsInt() pickupStopId: number;
-  @IsInt() dropoffStopId: number;
+  @IsInt() @Max(INT4_MAX) pickupStopId: number;
+  @IsInt() @Max(INT4_MAX) dropoffStopId: number;
 
   @IsString() @Length(2, 100) contactName: string;
   @Matches(PHONE, { message: PHONE_MSG }) contactPhone: string;
@@ -73,10 +74,10 @@ export class CreateBookingDto {
 
 /** Bán vé tại quầy (F23): email không bắt buộc */
 export class CounterBookingDto {
-  @IsInt() tripId: number;
-  @IsArray() @ArrayMinSize(1) @ArrayUnique() @IsInt({ each: true }) seatIds: number[];
-  @IsInt() pickupStopId: number;
-  @IsInt() dropoffStopId: number;
+  @IsInt() @Max(INT4_MAX) tripId: number;
+  @IsArray() @ArrayMinSize(1) @ArrayUnique() @IsInt({ each: true }) @Max(INT4_MAX, { each: true }) seatIds: number[];
+  @IsInt() @Max(INT4_MAX) pickupStopId: number;
+  @IsInt() @Max(INT4_MAX) dropoffStopId: number;
   @IsString() @Length(2, 100) contactName: string;
   @Matches(PHONE, { message: PHONE_MSG }) contactPhone: string;
   @IsOptional() @ValidateIf((o) => o.contactEmail !== '') @IsEmail() contactEmail?: string;
@@ -91,14 +92,14 @@ export class LookupBookingDto {
 
 export class ListBookingsQuery {
   @IsOptional() @IsEnum(BookingStatus) status?: BookingStatus;
-  @IsOptional() @Type(() => Number) @IsInt() tripId?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Max(INT4_MAX) tripId?: number;
   /** Tìm theo mã vé, số điện thoại, tên */
   @IsOptional() @IsString() q?: string;
 }
 
 export class ChangeTripDto {
-  @IsInt() tripId: number;
-  @IsArray() @ArrayMinSize(1) @ArrayUnique() @IsInt({ each: true }) seatIds: number[];
+  @IsInt() @Max(INT4_MAX) tripId: number;
+  @IsArray() @ArrayMinSize(1) @ArrayUnique() @IsInt({ each: true }) @Max(INT4_MAX, { each: true }) seatIds: number[];
 }
 
 export class ReviewDto {

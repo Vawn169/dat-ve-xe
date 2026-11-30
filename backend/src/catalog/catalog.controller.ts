@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import { ParseIdPipe } from '../common/validation';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { Public, Roles } from '../common/decorators/auth.decorators';
@@ -30,7 +31,7 @@ export class RoutesController {
 
   @Public()
   @Get(':id')
-  get(@Param('id', ParseIntPipe) id: number) {
+  get(@Param('id', ParseIdPipe) id: number) {
     return this.catalog.getRoute(id);
   }
 
@@ -42,13 +43,13 @@ export class RoutesController {
 
   @Roles(Role.ADMIN)
   @Patch(':id')
-  update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateRouteDto) {
+  update(@Param('id', ParseIdPipe) id: number, @Body() dto: UpdateRouteDto) {
     return this.catalog.updateRoute(id, dto);
   }
 
   @Roles(Role.ADMIN)
   @Delete(':id')
-  remove(@Param('id', ParseIntPipe) id: number) {
+  remove(@Param('id', ParseIdPipe) id: number) {
     return this.catalog.deleteRoute(id);
   }
 }
@@ -74,7 +75,7 @@ export class FleetController {
   /** F10, F26: đặt ghế dành cho nữ, phụ thu ghế */
   @Roles(Role.ADMIN)
   @Patch('seats/:id')
-  updateSeat(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateSeatDto) {
+  updateSeat(@Param('id', ParseIdPipe) id: number, @Body() dto: UpdateSeatDto) {
     return this.catalog.updateSeat(id, dto);
   }
 
@@ -92,7 +93,7 @@ export class FleetController {
 
   @Roles(Role.ADMIN)
   @Patch('buses/:id')
-  updateBus(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateBusDto) {
+  updateBus(@Param('id', ParseIdPipe) id: number, @Body() dto: UpdateBusDto) {
     return this.catalog.updateBus(id, dto);
   }
 
@@ -110,7 +111,7 @@ export class FleetController {
 
   @Roles(Role.ADMIN)
   @Patch('schedules/:id')
-  updateSchedule(@Param('id', ParseIntPipe) id: number, @Body() dto: ScheduleDto) {
+  updateSchedule(@Param('id', ParseIdPipe) id: number, @Body() dto: ScheduleDto) {
     return this.catalog.updateSchedule(id, dto);
   }
 
@@ -144,13 +145,13 @@ export class TripsController {
 
   @Public()
   @Get(':id')
-  get(@Param('id', ParseIntPipe) id: number) {
+  get(@Param('id', ParseIdPipe) id: number) {
     return this.catalog.getTrip(id);
   }
 
   @Public()
   @Get(':id/reviews')
-  reviews(@Param('id', ParseIntPipe) id: number) {
+  reviews(@Param('id', ParseIdPipe) id: number) {
     return this.catalog.tripReviews(id);
   }
 

@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post } from '@nestjs/common';
+import { ParseIdPipe } from '../common/validation';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { AuthUser, CurrentUser, Public } from '../common/decorators/auth.decorators';
@@ -124,12 +125,12 @@ export class AuthController {
   }
 
   @Patch('me/passengers/:id')
-  updatePassenger(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: SavedPassengerDto) {
+  updatePassenger(@CurrentUser() user: AuthUser, @Param('id', ParseIdPipe) id: number, @Body() dto: SavedPassengerDto) {
     return this.auth.updatePassenger(user.id, id, dto);
   }
 
   @Delete('me/passengers/:id')
-  removePassenger(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number) {
+  removePassenger(@CurrentUser() user: AuthUser, @Param('id', ParseIdPipe) id: number) {
     return this.auth.removePassenger(user.id, id);
   }
 }

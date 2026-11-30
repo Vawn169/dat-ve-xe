@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { escapeHtml as e } from '../common/html';
 import PDFDocument from 'pdfkit';
 import * as QRCode from 'qrcode';
 
@@ -29,16 +30,16 @@ export interface TicketView {
 }
 
 export function ticketEmailHtml(t: TicketView): string {
-  const seats = t.seats.map((s) => `${s.code}${s.passengerName ? ` (${s.passengerName})` : ''}`).join(', ');
-  return `<p>Cảm ơn ${t.contactName} đã đặt vé. Vé của bạn đã được xác nhận.</p>
+  const seats = t.seats.map((s) => `${e(s.code)}${s.passengerName ? ` (${e(s.passengerName)})` : ''}`).join(', ');
+  return `<p>Cảm ơn ${e(t.contactName)} đã đặt vé. Vé của bạn đã được xác nhận.</p>
 <table style="width:100%;border-collapse:collapse;font-size:14px">
 <tr><td style="color:#5f6f6c;padding:4px 0">Mã vé</td><td><b style="font-size:18px;letter-spacing:2px">${t.code}</b></td></tr>
-<tr><td style="color:#5f6f6c;padding:4px 0">Tuyến</td><td>${t.trip.originCity} → ${t.trip.destinationCity}</td></tr>
+<tr><td style="color:#5f6f6c;padding:4px 0">Tuyến</td><td>${e(t.trip.originCity)} → ${e(t.trip.destinationCity)}</td></tr>
 <tr><td style="color:#5f6f6c;padding:4px 0">Khởi hành</td><td><b>${vnTime(t.trip.departAt)}</b>, ${vnDate(t.trip.departAt)}</td></tr>
-<tr><td style="color:#5f6f6c;padding:4px 0">Xe</td><td>${t.trip.operatorName ? `${t.trip.operatorName} · ` : ''}${t.trip.busType} · ${t.trip.plateNumber}</td></tr>
+<tr><td style="color:#5f6f6c;padding:4px 0">Xe</td><td>${t.trip.operatorName ? `${e(t.trip.operatorName)} · ` : ''}${e(t.trip.busType)} · ${e(t.trip.plateNumber)}</td></tr>
 <tr><td style="color:#5f6f6c;padding:4px 0">Ghế</td><td>${seats}</td></tr>
-<tr><td style="color:#5f6f6c;padding:4px 0">Điểm đón</td><td>${t.pickupStop.name} – ${t.pickupStop.address}</td></tr>
-<tr><td style="color:#5f6f6c;padding:4px 0">Điểm trả</td><td>${t.dropoffStop.name} – ${t.dropoffStop.address}</td></tr>
+<tr><td style="color:#5f6f6c;padding:4px 0">Điểm đón</td><td>${e(t.pickupStop.name)} – ${e(t.pickupStop.address)}</td></tr>
+<tr><td style="color:#5f6f6c;padding:4px 0">Điểm trả</td><td>${e(t.dropoffStop.name)} – ${e(t.dropoffStop.address)}</td></tr>
 <tr><td style="color:#5f6f6c;padding:4px 0">Tổng tiền</td><td><b>${vnd(t.totalAmount)}</b>${t.discountAmount ? ` (đã giảm ${vnd(t.discountAmount)})` : ''}</td></tr>
 </table>
 <p style="text-align:center;margin:16px 0"><img src="cid:qr" width="180" height="180" alt="Mã QR vé ${t.code}"/><br/><small>Đưa mã QR này cho nhân viên khi lên xe</small></p>

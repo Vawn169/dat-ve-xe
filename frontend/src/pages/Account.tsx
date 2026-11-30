@@ -2,7 +2,7 @@ import { DeleteOutlined, LockOutlined, PlusOutlined, TeamOutlined, UserOutlined 
 import { Alert, Empty, Form, Input, InputNumber, Modal, Popconfirm, Select, Tabs } from 'antd';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams, useNavigate } from 'react-router-dom';
-import { ApiError, api } from '../api';
+import { ApiError, api, setToken } from '../api';
 import { useAuth } from '../auth';
 import { GENDER } from '../format';
 import { message } from '../notify';
@@ -61,9 +61,10 @@ export function Account() {
   const changePw = async (v: { currentPassword: string; newPassword: string }) => {
     setPwErr(null);
     try {
-      await api('/auth/change-password', { method: 'POST', body: { currentPassword: v.currentPassword, newPassword: v.newPassword } });
+      const r = await api<{ accessToken: string }>('/auth/change-password', { method: 'POST', body: { currentPassword: v.currentPassword, newPassword: v.newPassword } });
+      setToken(r.accessToken); // token cũ đã hết hiệu lực trên mọi thiết bị
       pwForm.resetFields();
-      message.success('Đã đổi mật khẩu');
+      message.success('Đã đổi mật khẩu. Các thiết bị khác đã được đăng xuất.');
     } catch (e) {
       setPwErr(errMsg(e, 'Không đổi được mật khẩu'));
     }

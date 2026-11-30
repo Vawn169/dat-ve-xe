@@ -1,5 +1,6 @@
 import { Gender } from '@prisma/client';
 import { IsEmail, IsEnum, IsInt, IsOptional, IsString, Length, Matches, Max, Min, MinLength } from 'class-validator';
+import { IsOmittable } from '../../common/validation';
 
 const PHONE = /^0\d{9}$/;
 const PHONE_MSG = 'Số điện thoại phải gồm 10 số và bắt đầu bằng 0';
@@ -41,8 +42,8 @@ export class ResetPasswordDto {
 }
 
 export class UpdateProfileDto {
-  @IsOptional() @IsString() @Length(2, 100) fullName?: string;
-  @IsOptional() @Matches(PHONE, { message: PHONE_MSG }) phone?: string;
+  @IsOmittable() @IsString() @Length(2, 100) fullName?: string;
+  @IsOmittable() @Matches(PHONE, { message: PHONE_MSG }) phone?: string;
 }
 
 export class ChangePasswordDto {

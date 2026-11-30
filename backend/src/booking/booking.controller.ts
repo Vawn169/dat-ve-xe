@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Res } from '@nestjs/common';
+import { ParseIdPipe } from '../common/validation';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Role } from '@prisma/client';
@@ -27,18 +28,18 @@ export class SeatsController {
   /** Sơ đồ ghế kèm trạng thái: AVAILABLE, HELD, HELD_BY_ME, SOLD, BLOCKED; giá từng ghế, ghế dành cho nữ */
   @Public()
   @Get('seats')
-  seatMap(@Param('tripId', ParseIntPipe) tripId: number, @CurrentUser() user?: AuthUser) {
+  seatMap(@Param('tripId', ParseIdPipe) tripId: number, @CurrentUser() user?: AuthUser) {
     return this.booking.seatMap(tripId, user?.id);
   }
 
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Post('holds')
-  hold(@Param('tripId', ParseIntPipe) tripId: number, @Body() dto: HoldSeatsDto, @CurrentUser() user: AuthUser) {
+  hold(@Param('tripId', ParseIdPipe) tripId: number, @Body() dto: HoldSeatsDto, @CurrentUser() user: AuthUser) {
     return this.booking.holdSeats(tripId, dto.seatIds, user.id);
   }
 
   @Delete('holds')
-  release(@Param('tripId', ParseIntPipe) tripId: number, @Body() dto: HoldSeatsDto, @CurrentUser() user: AuthUser) {
+  release(@Param('tripId', ParseIdPipe) tripId: number, @Body() dto: HoldSeatsDto, @CurrentUser() user: AuthUser) {
     return this.booking.releaseSeats(tripId, dto.seatIds, user.id);
   }
 
@@ -46,7 +47,7 @@ export class SeatsController {
   @Roles(Role.ADMIN)
   @HttpCode(200)
   @Post('seats/:seatId/block')
-  block(@Param('tripId', ParseIntPipe) tripId: number, @Param('seatId', ParseIntPipe) seatId: number, @Body() dto: BlockSeatDto) {
+  block(@Param('tripId', ParseIdPipe) tripId: number, @Param('seatId', ParseIdPipe) seatId: number, @Body() dto: BlockSeatDto) {
     return this.booking.blockSeat(tripId, seatId, dto.blocked);
   }
 
@@ -54,7 +55,7 @@ export class SeatsController {
   @Roles(Role.ADMIN)
   @HttpCode(200)
   @Post('cancel')
-  cancelTrip(@Param('tripId', ParseIntPipe) tripId: number) {
+  cancelTrip(@Param('tripId', ParseIdPipe) tripId: number) {
     return this.booking.cancelTrip(tripId);
   }
 }
@@ -142,7 +143,7 @@ export class StaffController {
 
   /** F24: danh sách hành khách của chuyến */
   @Get('trips/:tripId/passengers')
-  manifest(@Param('tripId', ParseIntPipe) tripId: number) {
+  manifest(@Param('tripId', ParseIdPipe) tripId: number) {
     return this.booking.manifest(tripId);
   }
 

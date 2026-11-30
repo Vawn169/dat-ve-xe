@@ -49,7 +49,7 @@ async function main() {
 
   const passwordHash = await bcrypt.hash(process.env.SEED_PASSWORD ?? 'Matkhau@123', 10);
   const mk = (fullName: string, email: string, phone: string, role: Role = Role.CUSTOMER) =>
-    prisma.user.create({ data: { fullName, email, phone, passwordHash, role } });
+    prisma.user.create({ data: { fullName, email, phone, passwordHash, role, emailVerifiedAt: new Date() } });
   await mk('Quản trị viên', 'admin@example.com', '0900000001', Role.ADMIN);
   await mk('Nhân viên bán vé', 'staff@example.com', '0900000002', Role.STAFF);
   const khach = await mk('Khách hàng mẫu', 'khach@example.com', '0900000003');

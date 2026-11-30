@@ -1,9 +1,11 @@
-import { Body, Controller, Get, HttpStatus, Inject, Ip, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Ip, Param, Post, Query, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Role } from '@prisma/client';
 import type { Response } from 'express';
-import { AuthUser, CurrentUser, Public } from '../common/decorators/auth.decorators';
+import { AuthUser, CurrentUser, Public, Roles } from '../common/decorators/auth.decorators';
 import { AppException, ErrorCode } from '../common/errors';
+import { ParseIdPipe } from '../common/validation';
 import { CreatePaymentDto, MockPayQuery } from './dto/payment.dto';
 import { PaymentService } from './payment.service';
 import { MockPaymentProvider } from './providers/mock.provider';
@@ -29,6 +31,21 @@ export class PaymentController {
     return this.payments.create(dto.bookingCode, user.id, ip);
   }
 
+  /** Khoản tiền đã nhận nhưng phải hoàn riêng (khách trả trùng, đơn đã hủy) */
+  @Roles(Role.ADMIN)
+  @Get('refund-due')
+  refundDue() {
+    return this.payments.refundDue();
+  }
+
+  /** Xác nhận đã chuyển tiền hoàn cho khách */
+  @Roles(Role.ADMIN)
+  @HttpCode(200)
+  @Post(':id/refunded')
+  markRefunded(@Param('id', ParseIdPipe) id: number) {
+    return this.payments.markRefunded(id);
+  }
+
   /** Callback chung (cổng giả lập) */
   @Public()
   @Get('callback')
@@ -45,7 +62,9 @@ export class PaymentController {
     try {
       const r = await this.payments.handleCallback(query);
       code = r.bookingCode;
-      status = r.paymentStatus === 'SUCCESS' ? 'success' : 'failed';
+      // Tiền đã về nhưng không giao được vé: không được báo "chưa thanh toán" để khách trả thêm lần nữa
+      if (r.paymentStatus === 'REFUND_DUE' || r.paymentStatus === 'REFUNDED' || ('bookingStatus' in r && r.bookingStatus === 'NEEDS_REFUND')) status = 'refund';
+      else status = r.paymentStatus === 'SUCCESS' ? 'success' : 'failed';
     } catch {
       status = 'error';
     }
@@ -72,14 +91,15 @@ export class PaymentController {
 
   /**
    * CHỈ DÙNG KHI PAYMENT_PROVIDER=mock: giả lập khách trả tiền thành công/thất bại.
+   * Phải đăng nhập và là chủ đơn. Cổng mock bị chặn trên bản công khai (config/env.validation.ts).
    * Ví dụ: GET /api/payments/mock/pay?txnRef=...&amount=...&result=success
    */
-  @Public()
   @Get('mock/pay')
-  mockPay(@Query() q: MockPayQuery) {
+  async mockPay(@Query() q: MockPayQuery, @CurrentUser() user: AuthUser) {
     if (!(this.provider instanceof MockPaymentProvider)) {
       throw new AppException(ErrorCode.NOT_FOUND, 'Không có chức năng này', HttpStatus.NOT_FOUND);
     }
+    await this.payments.assertOwner(q.txnRef, user.id);
     const status = q.result === 'success' ? 'success' : 'fail';
     const amount = Number(q.amount);
     return this.payments.handleCallback({

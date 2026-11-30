@@ -12,6 +12,61 @@ import { SUPPORT_STATUS, SUPPORT_TYPE, type SupportItem } from './Support';
 
 // ======================= Đơn / vé (F28) =======================
 
+interface RefundDue {
+  id: number;
+  txnRef: string;
+  provider: string;
+  amount: number;
+  paidAt: string | null;
+  booking: { code: string; contactName: string; contactPhone: string };
+}
+
+/** Khoản tiền khách trả thừa (trả trùng, trả cho đơn đã hủy): phải chuyển hoàn riêng rồi xác nhận ở đây */
+function RefundDueBox() {
+  const [rows, setRows] = useState<RefundDue[]>([]);
+  const load = () => api<RefundDue[]>('/payments/refund-due').then(setRows).catch((e) => message.error(errMsg(e, 'Không tải được danh sách cần hoàn tiền')));
+  useEffect(() => {
+    load();
+  }, []);
+  const done = async (p: RefundDue) => {
+    try {
+      await api(`/payments/${p.id}/refunded`, { method: 'POST' });
+      message.success(`Đã ghi nhận hoàn ${money(p.amount)} cho đơn ${p.booking.code}`);
+      load();
+    } catch (e) {
+      message.error(errMsg(e, 'Không cập nhật được'));
+    }
+  };
+  if (!rows.length) return null;
+  return (
+    <section className="card" style={{ marginBottom: 16 }}>
+      <h3>Khách trả thừa, cần hoàn riêng ({rows.length})</h3>
+      <Table
+        size="small"
+        rowKey="id"
+        pagination={false}
+        dataSource={rows}
+        scroll={{ x: true }}
+        columns={[
+          { title: 'Đơn', render: (_, p) => p.booking.code },
+          { title: 'Khách', render: (_, p) => `${p.booking.contactName} · ${p.booking.contactPhone}` },
+          { title: 'Giao dịch', render: (_, p) => `${p.provider} · ${p.txnRef}` },
+          { title: 'Nhận lúc', render: (_, p) => (p.paidAt ? fmtDateTime(p.paidAt) : '') },
+          { title: 'Cần hoàn', dataIndex: 'amount', render: money, align: 'right' },
+          {
+            title: '',
+            render: (_, p) => (
+              <Popconfirm title={`Đã chuyển hoàn ${money(p.amount)} cho khách?`} description="Chỉ xác nhận sau khi đã chuyển tiền." okText="Đã hoàn" cancelText="Chưa" onConfirm={() => done(p)}>
+                <button className="btn-outline">Đã hoàn tiền</button>
+              </Popconfirm>
+            ),
+          },
+        ]}
+      />
+    </section>
+  );
+}
+
 export function BookingsPanel() {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState<BookingStatus | ''>('');
@@ -41,6 +96,7 @@ export function BookingsPanel() {
 
   return (
     <div>
+      <RefundDueBox />
       <div className="toolbar">
         <Input.Search id="bk-q" placeholder="Mã vé, số điện thoại hoặc tên" value={q} onChange={(e) => setQ(e.target.value)} onSearch={load} style={{ maxWidth: 340 }} enterButton="Tìm" />
         <Select
@@ -73,12 +129,12 @@ export function BookingsPanel() {
           <TicketCard
             b={open}
             actions={
-              (open.status === 'PAID' || open.status === 'PENDING_PAYMENT') && (
+              (open.status === 'PAID' || open.status === 'PENDING_PAYMENT' || open.status === 'NEEDS_REFUND') && (
                 <>
                   <Checkbox checked={full} onChange={(e) => setFull(e.target.checked)}>
                     Hoàn 100% (lỗi từ nhà xe)
                   </Checkbox>
-                  <Popconfirm title={`Hủy vé ${open.code}?`} description={full ? 'Hoàn toàn bộ tiền cho khách.' : 'Hoàn theo chính sách hủy.'} okText="Hủy vé" cancelText="Không" onConfirm={() => cancel(open)}>
+                  <Popconfirm title={`Hủy vé ${open.code}?`} description={full || open.status === 'NEEDS_REFUND' ? 'Hoàn toàn bộ tiền cho khách.' : 'Hoàn theo chính sách hủy.'} okText="Hủy vé" cancelText="Không" onConfirm={() => cancel(open)}>
                     <button className="btn-outline danger">Hủy vé cho khách</button>
                   </Popconfirm>
                 </>

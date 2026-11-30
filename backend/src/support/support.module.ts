@@ -1,9 +1,11 @@
-import { Body, Controller, Get, HttpStatus, Injectable, Module, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpStatus, Injectable, Module, Param, Post, Query } from '@nestjs/common';
+import { ParseIdPipe } from '../common/validation';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Role, SupportStatus, SupportType } from '@prisma/client';
 import { IsBoolean, IsEnum, IsOptional, IsString, Length, Matches } from 'class-validator';
 import { AuthUser, CurrentUser, Public, Roles } from '../common/decorators/auth.decorators';
 import { AppException, ErrorCode, notFound } from '../common/errors';
+import { escapeHtml } from '../common/html';
 import { MailService, mailLayout } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -19,6 +21,10 @@ export class CreateSupportDto {
 export class ReplySupportDto {
   @IsString() @Length(2, 3000) reply: string;
   @IsOptional() @IsBoolean() close?: boolean;
+}
+
+export class ListSupportQuery {
+  @IsOptional() @IsEnum(SupportStatus, { message: 'Trạng thái phải là OPEN, ANSWERED hoặc CLOSED' }) status?: SupportStatus;
 }
 
 @Injectable()
@@ -69,8 +75,6 @@ export class SupportService {
   }
 }
 
-const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string);
-
 @ApiTags('Hỗ trợ khách hàng')
 @ApiBearerAuth()
 @Controller()
@@ -91,13 +95,13 @@ export class SupportController {
 
   @Roles(Role.ADMIN, Role.STAFF)
   @Get('admin/support')
-  list(@Query('status') status?: SupportStatus) {
-    return this.support.adminList(status);
+  list(@Query() q: ListSupportQuery) {
+    return this.support.adminList(q.status);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)
   @Post('admin/support/:id/reply')
-  reply(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser, @Body() dto: ReplySupportDto) {
+  reply(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser, @Body() dto: ReplySupportDto) {
     return this.support.reply(id, user, dto);
   }
 }

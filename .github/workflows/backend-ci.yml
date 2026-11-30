@@ -29,6 +29,14 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       DATABASE_URL: postgresql://datve:datve@localhost:5432/datve?schema=public
     steps:
@@ -47,3 +55,5 @@ jobs:
         run: npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
       - run: npm run build
       - run: npm test
+      - name: Kiểm thử tích hợp (thanh toán, mã giảm giá, tài khoản, dữ liệu xấu)
+        run: npm run test:int

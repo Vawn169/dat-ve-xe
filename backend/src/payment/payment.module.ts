@@ -16,7 +16,7 @@ import { VnpayProvider } from './providers/vnpay.provider';
       provide: PAYMENT_PROVIDER,
       inject: [ConfigService],
       useFactory: (config: ConfigService): PaymentProvider => {
-        const name = config.get<string>('PAYMENT_PROVIDER') ?? 'mock';
+        const name = config.getOrThrow<string>('PAYMENT_PROVIDER');
         const appUrl = config.get<string>('APP_URL') ?? 'http://localhost:3000';
         switch (name) {
           case 'mock':

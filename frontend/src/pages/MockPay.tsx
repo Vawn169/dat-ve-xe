@@ -41,7 +41,10 @@ export function MockPay() {
       const r = await api<{ bookingStatus?: string; paymentStatus: string }>(
         `/payments/mock/pay?${new URLSearchParams({ txnRef, amount, result })}`,
       );
-      if (r.bookingStatus === 'PAID') setState('paid');
+      if (r.paymentStatus === 'REFUND_DUE') {
+        setState('failed');
+        setError('Đã nhận tiền nhưng đơn đã hủy hoặc đã được thanh toán trước đó. Khoản này sẽ được hoàn lại đầy đủ, bạn không cần thanh toán lại.');
+      } else if (r.bookingStatus === 'PAID') setState('paid');
       else if (r.bookingStatus === 'NEEDS_REFUND') {
         setState('failed');
         setError('Thanh toán xong nhưng ghế không còn. Đơn đã chuyển sang chờ hoàn tiền.');
