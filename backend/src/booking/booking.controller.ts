@@ -92,6 +92,13 @@ export class BookingController {
     return this.booking.adminList(q);
   }
 
+  /** Số đơn và tổng tiền theo trạng thái (đặt trước :code để không bị hiểu là mã vé) */
+  @Roles(Role.ADMIN, Role.STAFF)
+  @Get('summary')
+  adminSummary(@Query() q: ListBookingsQuery) {
+    return this.booking.adminSummary(q);
+  }
+
   @Get(':code')
   get(@Param('code') code: string, @CurrentUser() user: AuthUser) {
     return this.booking.getForUser(code, user);

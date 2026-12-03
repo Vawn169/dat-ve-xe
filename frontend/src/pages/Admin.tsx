@@ -5,33 +5,35 @@ import {
   CarOutlined,
   CommentOutlined,
   CustomerServiceOutlined,
-  DollarOutlined,
-  DownloadOutlined,
+  DashboardOutlined,
   GiftOutlined,
   MailOutlined,
   NodeIndexOutlined,
-  PieChartOutlined,
   ReadOutlined,
   ScheduleOutlined,
   TagsOutlined,
   TeamOutlined,
   WomanOutlined,
 } from '@ant-design/icons';
-import { Alert, DatePicker, Empty, Form, Input, InputNumber, Modal, Popconfirm, Result, Segmented, Select, Skeleton, Switch, Table, Tag, TimePicker } from 'antd';
+import { DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Result, Select, Skeleton, Switch, Table, Tag, TimePicker } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ApiError, api, download } from '../api';
+import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
-import { addDays, fmtDateTime, fmtDay, fmtTime, money, vnToday } from '../format';
+import { shortMoney } from '../components/charts';
+import { fmtTime, money, vnToday } from '../format';
 import { message } from '../notify';
 import type { RouteInfo, SeatMap } from '../types';
 import { AuditPanel, BookingsPanel, ChatsPanel, CouponsPanel, KbPanel, MailsPanel, SupportPanel, UsersPanel } from './AdminData';
+import { OverviewPanel } from './AdminOverview';
+import { StatsPanel } from './AdminStats';
 import { useManageTrips } from './Staff';
 
 export const errMsg = (e: unknown, d: string) => (e instanceof ApiError ? e.message : d);
 
 const SECTIONS: { key: string; label: string; icon: ReactNode; el: () => ReactNode }[] = [
+  { key: 'tong-quan', label: 'Tổng quan', icon: <DashboardOutlined />, el: () => <OverviewPanel /> },
   { key: 'thong-ke', label: 'Thống kê', icon: <BarChartOutlined />, el: () => <StatsPanel /> },
   { key: 'chuyen', label: 'Chuyến & lịch chạy', icon: <ScheduleOutlined />, el: () => <TripsPanel /> },
   { key: 'tuyen', label: 'Tuyến & điểm đón', icon: <NodeIndexOutlined />, el: () => <RoutesPanel /> },
@@ -72,221 +74,6 @@ export function Admin() {
       </section>
     </div>
   );
-}
-
-// ======================= Thống kê (F30) =======================
-
-interface Stats {
-  from: string;
-  to: string;
-  revenue: number;
-  discount: number;
-  bookings: number;
-  tickets: number;
-  trips: number;
-  occupancy: number;
-  byDay: { day: string; revenue: number; bookings: number }[];
-  byRoute: { route: string; revenue: number; tickets: number }[];
-  tripRows: { id: number; departAt: string; route: string; busType: string; status: string; sold: number; total: number; occupancy: number }[];
-}
-
-const shortMoney = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} tỷ` : n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)} tr` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
-
-function StatsPanel() {
-  const [range, setRange] = useState<[string, string]>([addDays(vnToday(), -7), addDays(vnToday(), 7)]);
-  const [s, setS] = useState<Stats | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [view, setView] = useState<'chart' | 'table'>('chart');
-  useEffect(() => {
-    setS(null);
-    setErr(null);
-    api<Stats>(`/admin/stats?from=${range[0]}&to=${range[1]}`).then(setS).catch((e) => setErr(errMsg(e, 'Không tải được thống kê')));
-  }, [range]);
-
-  // Đủ mọi ngày trong khoảng, ngày không có doanh thu = 0
-  const days = useMemo(() => {
-    if (!s) return [];
-    const map = new Map(s.byDay.map((d) => [d.day, d]));
-    const out: { day: string; revenue: number; bookings: number }[] = [];
-    for (let d = s.from; d <= s.to; d = addDays(d, 1)) out.push(map.get(d) ?? { day: d, revenue: 0, bookings: 0 });
-    return out;
-  }, [s]);
-
-  return (
-    <div>
-      <div className="toolbar">
-        <DatePicker.RangePicker
-          id="stats-range"
-          allowClear={false}
-          format="DD/MM/YYYY"
-          value={[dayjs(range[0]), dayjs(range[1])]}
-          onChange={(v) => v?.[0] && v[1] && setRange([v[0].format('YYYY-MM-DD'), v[1].format('YYYY-MM-DD')])}
-        />
-        <Segmented value={view} onChange={(v) => setView(v as typeof view)} options={[{ value: 'chart', label: 'Biểu đồ' }, { value: 'table', label: 'Bảng số liệu' }]} />
-        <button className="btn-outline" onClick={() => download(`/admin/stats/export?from=${range[0]}&to=${range[1]}`, `thong-ke-${range[0]}_${range[1]}.xlsx`).catch((e) => message.error(errMsg(e, 'Không xuất được')))}>
-          <DownloadOutlined /> Xuất Excel
-        </button>
-      </div>
-      <p className="hint">Tính theo ngày khởi hành của chuyến, chỉ đơn đã thanh toán. Dữ liệu là dữ liệu mẫu.</p>
-      {err && <Alert type="error" showIcon message={err} />}
-      {!s && !err && <Skeleton active />}
-      {s && (
-        <>
-          <div className="kpis">
-            <Kpi icon={<DollarOutlined />} tone="green" label="Doanh thu" value={money(s.revenue)} note={s.discount ? `đã trừ giảm giá ${money(s.discount)}` : undefined} />
- <Kpi icon={<TagsOutlined />} tone="blue" label="Vé đã bán" value={s.tickets.toLocaleString('vi-VN')} note={`${s.bookings} đơn`} />
- <Kpi icon={<CarOutlined />} tone="amber" label="Số chuyến" value={s.trips.toLocaleString('vi-VN')} />
- <Kpi icon={<PieChartOutlined />} tone="rose" label="Lấp đầy trung bình" value={`${s.occupancy.toLocaleString('vi-VN')}%`} />
-          </div>
-          {view === 'chart' ? (
-            <>
-              <section className="card">
-                <h3 className="chart-title">Doanh thu theo ngày</h3>
-                <BarChart rows={days.map((d) => ({ key: d.day, label: d.day.slice(8) + '/' + d.day.slice(5, 7), value: d.revenue, tip: `${d.day.split('-').reverse().join('/')}: ${money(d.revenue)} · ${d.bookings} đơn` }))} />
-              </section>
-              <div className="two-col">
-                <section className="card">
-                  <h3 className="chart-title">Doanh thu theo tuyến</h3>
-                  {!s.byRoute.length && <Empty description="Chưa có doanh thu" />}
-                  <div className="hbars">
-                    {s.byRoute.map((r) => (
-                      <div key={r.route} className="hbar" title={`${r.route}: ${money(r.revenue)} · ${r.tickets} vé`}>
-                        <span className="hbar-label">{r.route}</span>
-                        <span className="hbar-track">
-                          <span className="hbar-fill" style={{ width: `${(r.revenue / Math.max(...s.byRoute.map((x) => x.revenue))) * 100}%` }} />
-                        </span>
-                        <span className="hbar-value">{shortMoney(r.revenue)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-                <section className="card">
-                  <h3 className="chart-title">Lấp đầy theo chuyến (cao nhất)</h3>
-                  <div className="hbars">
-                    {[...s.tripRows]
-                      .sort((a, b) => b.occupancy - a.occupancy)
-                      .slice(0, 8)
-                      .map((t) => (
-                        <div key={t.id} className="hbar" title={`${t.route} ${fmtDateTime(t.departAt)}: ${t.sold}/${t.total} ghế`}>
-                          <span className="hbar-label">
-                            {fmtDay(t.departAt).slice(0, 5)} {fmtTime(t.departAt)} · {t.route.replace('TP. Hồ Chí Minh', 'HCM')}
-                          </span>
-                          <span className="hbar-track meter">
-                            <span className="hbar-fill" style={{ width: `${t.occupancy}%` }} />
-                          </span>
-                          <span className="hbar-value">{t.occupancy}%</span>
-                        </div>
-                      ))}
-                  </div>
-                </section>
-              </div>
-            </>
-          ) : (
-            <>
-              <section className="card">
-                <h3 className="chart-title">Doanh thu theo ngày</h3>
-                <Table size="small" rowKey="day" pagination={false} dataSource={days} columns={[{ title: 'Ngày', dataIndex: 'day' }, { title: 'Doanh thu', dataIndex: 'revenue', align: 'right', render: money }, { title: 'Số đơn', dataIndex: 'bookings', align: 'right' }]} />
-              </section>
-              <section className="card">
-                <h3 className="chart-title">Theo tuyến</h3>
-                <Table size="small" rowKey="route" pagination={false} dataSource={s.byRoute} columns={[{ title: 'Tuyến', dataIndex: 'route' }, { title: 'Doanh thu', dataIndex: 'revenue', align: 'right', render: money }, { title: 'Số vé', dataIndex: 'tickets', align: 'right' }]} />
-              </section>
-              <section className="card">
-                <h3 className="chart-title">Lấp đầy theo chuyến</h3>
-                <Table
-                  size="small"
-                  rowKey="id"
-                  dataSource={s.tripRows}
-                  scroll={{ x: true }}
-                  columns={[
-                    { title: 'Khởi hành', dataIndex: 'departAt', render: fmtDateTime },
-                    { title: 'Tuyến', dataIndex: 'route' },
-                    { title: 'Loại xe', dataIndex: 'busType' },
-                    { title: 'Đã bán', render: (_, t) => `${t.sold}/${t.total}`, align: 'right' },
-                    { title: 'Lấp đầy', dataIndex: 'occupancy', align: 'right', render: (v) => `${v}%`, sorter: (a, b) => a.occupancy - b.occupancy },
-                  ]}
-                />
-              </section>
-            </>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
-function Kpi({ label, value, note, icon, tone }: { label: string; value: string; note?: string; icon?: ReactNode; tone?: string }) {
-  return (
-    <div className={`kpi ${tone ?? ''}`}>
-      {icon && <i className="kpi-icon">{icon}</i>}
-      <span>{label}</span>
-      <b>{value}</b>
-      {note && <small>{note}</small>}
-    </div>
-  );
-}
-
-/** Cột dọc một màu, có trục số và chú thích khi rê chuột */
-function BarChart({ rows }: { rows: { key: string; label: string; value: number; tip: string }[] }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const max = Math.max(1, ...rows.map((r) => r.value));
-  const step = niceStep(max / 4);
-  const top = Math.ceil(max / step) * step;
-  const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step);
-  const W = 720;
-  const H = 220;
-  const padL = 48;
-  const padB = 24;
-  const bw = (W - padL) / Math.max(rows.length, 1);
-  const barW = Math.max(4, Math.min(28, bw - 2));
-  const padT = 12;
-  const y = (v: number) => padT + (H - padB - padT) * (1 - v / top);
-  const showEvery = Math.ceil(rows.length / 12);
-  return (
-    <div className="bar-chart">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Biểu đồ doanh thu theo ngày">
-        {ticks.map((t) => (
-          <g key={t}>
-            <line x1={padL} x2={W} y1={y(t)} y2={y(t)} className="grid" />
-            <text x={padL - 6} y={y(t) + 4} textAnchor="end" className="axis">
-              {shortMoney(t)}
-            </text>
-          </g>
-        ))}
-        {rows.map((r, i) => {
-          const x = padL + i * bw + (bw - barW) / 2;
-          const h = (H - padB) - y(r.value);
-          return (
-            <g key={r.key} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
-              <rect x={padL + i * bw} y={0} width={bw} height={H - padB} fill="transparent" />
-              {r.value > 0 && <path d={roundTop(x, y(r.value), barW, h, Math.min(4, barW / 2, h))} className={`bar ${hover === i ? 'on' : ''}`} />}
-              {i % showEvery === 0 && (
-                <text x={x + barW / 2} y={H - 6} textAnchor="middle" className="axis">
-                  {r.label}
-                </text>
-              )}
-            </g>
-          );
-        })}
-      </svg>
-      {hover != null && (
-        <div className="chart-tip" style={{ left: `${((padL + hover * bw + bw / 2) / W) * 100}%` }}>
-          {rows[hover].tip}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function niceStep(raw: number) {
-  const p = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1))));
-  const n = raw / p;
-  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
-}
-
-/** Cột bo tròn 4px ở đầu, đáy vuông nằm trên trục */
-function roundTop(x: number, y: number, w: number, h: number, r: number) {
-  return `M${x},${y + h} V${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h} Z`;
 }
 
 // ======================= Chuyến & lịch chạy (F27) =======================
@@ -377,8 +164,32 @@ function TripsPanel() {
     }
   };
 
+  const running = (trips ?? []).filter((t) => t.status !== 'CANCELLED');
+  const sold = running.reduce((n, t) => n + t.soldSeats, 0);
+  const seats = running.reduce((n, t) => n + t._count.tripSeats, 0);
+
   return (
     <div>
+      <div className="mini-kpis">
+        <div>
+          <span>Chuyến trong ngày</span>
+          <b>{running.length}</b>
+        </div>
+        <div>
+          <span>Ghế đã bán</span>
+          <b>
+            {sold}/{seats}
+          </b>
+        </div>
+        <div>
+          <span>Lấp đầy</span>
+          <b>{seats ? `${((sold / seats) * 100).toLocaleString('vi-VN', { maximumFractionDigits: 1 })}%` : '0%'}</b>
+        </div>
+        <div>
+          <span>Chuyến đã hủy</span>
+          <b>{(trips ?? []).length - running.length}</b>
+        </div>
+      </div>
       <section className="card">
         <div className="page-head">
           <h3>Chuyến trong ngày</h3>
@@ -798,6 +609,24 @@ function BusesPanel() {
 
   return (
     <div>
+      <div className="mini-kpis">
+        <div>
+          <span>Tổng số xe</span>
+          <b>{buses.length}</b>
+        </div>
+        <div>
+          <span>Loại xe</span>
+          <b>{new Set(buses.map((b) => b.busType)).size}</b>
+        </div>
+        <div>
+          <span>Sơ đồ ghế</span>
+          <b>{layouts.length}</b>
+        </div>
+        <div>
+          <span>Tổng số ghế của đội xe</span>
+          <b>{buses.reduce((n, b) => n + (layouts.find((l) => l.id === b.seatLayoutId)?.seats.length ?? 0), 0).toLocaleString('vi-VN')}</b>
+        </div>
+      </div>
       <section className="card">
         <div className="page-head">
           <h3>Đội xe</h3>

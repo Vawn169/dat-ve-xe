@@ -20,6 +20,7 @@ export async function start() {
   configureApp(app);
   await app.listen(0);
   base = `http://127.0.0.1:${(app.getHttpServer().address() as { port: number }).port}/api`;
+  process.env.TEST_BASE = base; // cho kiểm thử cần tải file
   hash = await bcrypt.hash(PASSWORD, 4);
   await newTrip();
 }

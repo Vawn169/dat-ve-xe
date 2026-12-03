@@ -1,10 +1,10 @@
-import { Alert, Checkbox, DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Segmented, Select, Switch, Table, Tag } from 'antd';
+import { Alert, Checkbox, DatePicker, Drawer, Empty, Form, Grid, Input, InputNumber, Modal, Popconfirm, Segmented, Select, Skeleton, Switch, Table, Tag } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { TicketCard } from '../components/TicketCard';
-import { STATUS, fmtDateTime, fmtDay, money } from '../format';
+import { GENDER, PAYMENT_STATUS, PROVIDER, STATUS, fmtDateTime, fmtDay, money } from '../format';
 import { message } from '../notify';
 import type { Booking, BookingStatus, Role } from '../types';
 import { errMsg } from './Admin';
@@ -67,82 +67,299 @@ function RefundDueBox() {
   );
 }
 
-export function BookingsPanel() {
-  const [q, setQ] = useState('');
-  const [status, setStatus] = useState<BookingStatus | ''>('');
-  const [rows, setRows] = useState<Booking[] | null>(null);
-  const [open, setOpen] = useState<Booking | null>(null);
+interface PaymentRow {
+  id: number;
+  provider: string;
+  txnRef: string;
+  amount: number;
+  status: string;
+  paidAt: string | null;
+  createdAt: string;
+}
+
+/** Danh sách bên trái, chi tiết bên phải. Màn hẹp: chi tiết mở thành khung trượt. */
+function Split({ title, open, onClose, hint, children, list }: { title: string; open: boolean; onClose: () => void; hint: string; children: ReactNode; list: ReactNode }) {
+  const wide = Grid.useBreakpoint().xxl;
+  return (
+    <div className={wide ? 'split' : undefined}>
+      <div className="split-list">{list}</div>
+      {wide ? (
+        <aside className="card split-detail" aria-label={title}>
+          {open ? children : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hint} />}
+        </aside>
+      ) : (
+        <Drawer open={open} onClose={onClose} title={title} width="min(100vw, 560px)" destroyOnHidden>
+          {children}
+        </Drawer>
+      )}
+    </div>
+  );
+}
+
+/** Chi tiết đơn: khách, hành khách từng ghế, tiền, lịch sử thanh toán, hủy vé */
+function BookingDetail({ b, onChanged }: { b: Booking; onChanged: () => void }) {
   const [full, setFull] = useState(false);
+  const [payments, setPayments] = useState<PaymentRow[] | null>(null);
+  const [payErr, setPayErr] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setFull(false);
+    setPayments(null);
+    setPayErr(null);
+    api<PaymentRow[]>(`/admin/bookings/${b.code}/payments`)
+      .then((r) => live && setPayments(r))
+      .catch((e) => live && setPayErr(errMsg(e, 'Không tải được lịch sử thanh toán')));
+    return () => {
+      live = false;
+    };
+  }, [b]);
 
-  const load = () => {
-    setRows(null);
-    const p = new URLSearchParams();
-    if (q.trim()) p.set('q', q.trim());
-    if (status) p.set('status', status);
-    api<Booking[]>(`/bookings?${p}`).then(setRows).catch(() => setRows([]));
-  };
-  useEffect(load, [status]);
-
-  const cancel = async (b: Booking) => {
+  const cancel = async () => {
     try {
       const r = await api<Booking>(`/bookings/${b.code}/cancel`, { method: 'POST', body: { fullRefund: full } });
       message.success(`Đã hủy ${b.code}${r.refundAmount != null ? `, hoàn ${money(r.refundAmount)}` : ''}`);
-      setOpen(null);
-      load();
+      onChanged();
     } catch (e) {
       message.error(errMsg(e, 'Không hủy được'));
     }
   };
+  const canCancel = b.status === 'PAID' || b.status === 'PENDING_PAYMENT' || b.status === 'NEEDS_REFUND';
+  const checked = b.seats.filter((x) => x.checkedIn).length;
+
+  return (
+    <div className="detail-pane">
+      <div className="dp-head">
+        <b>{b.code}</b>
+        <Tag color={STATUS[b.status].color}>{STATUS[b.status].label}</Tag>
+        <Tag>{b.channel === 'COUNTER' ? 'Tại quầy' : 'Online'}</Tag>
+        {b.changedFromTripId && <Tag color="blue">Đã đổi chuyến</Tag>}
+      </div>
+      <h4>Chuyến</h4>
+      <p>
+        <b>
+          {b.trip.originCity} → {b.trip.destinationCity}
+        </b>
+        <br />
+        {fmtDateTime(b.trip.departAt)} · {b.trip.operatorName ? `${b.trip.operatorName} · ` : ''}
+        {b.trip.busType} · {b.trip.plateNumber}
+        <br />
+        Đón: {b.pickupStop.name}
+        <br />
+        Trả: {b.dropoffStop.name}
+      </p>
+      <h4>Người liên hệ</h4>
+      <p>
+        {b.contactName} · {b.contactPhone}
+        {b.contactEmail ? ` · ${b.contactEmail}` : ''}
+        <br />
+        Đặt lúc {fmtDateTime(b.createdAt)}
+      </p>
+      <h4>
+        Hành khách ({b.seats.length}){b.status === 'PAID' && ` · đã lên xe ${checked}/${b.seats.length}`}
+      </h4>
+      <ul className="dp-list">
+        {b.seats.map((x) => (
+          <li key={x.seatId}>
+            <span>
+              <b>{x.code}</b> {x.passengerName ?? b.contactName}
+              {x.gender ? ` · ${GENDER[x.gender]}` : ''}
+              {x.age != null ? ` · ${x.age} tuổi` : ''}
+            </span>
+            <span>{money(x.price)}</span>
+          </li>
+        ))}
+        {b.discountAmount > 0 && (
+          <li>
+            <span>Giảm giá{b.couponCode ? ` (${b.couponCode})` : ''}</span>
+            <span>−{money(b.discountAmount)}</span>
+          </li>
+        )}
+        <li className="total">
+          <span>Tổng tiền</span>
+          <span>{money(b.totalAmount)}</span>
+        </li>
+        {b.refundAmount != null && (
+          <li>
+            <span>Đã ghi nhận hoàn</span>
+            <span>{money(b.refundAmount)}</span>
+          </li>
+        )}
+      </ul>
+      <h4>Lịch sử thanh toán</h4>
+      {payErr && <Alert type="error" showIcon message={payErr} />}
+      {!payments && !payErr && <Skeleton active paragraph={{ rows: 1 }} title={false} />}
+      {payments && !payments.length && <p className="muted">Chưa có giao dịch nào.</p>}
+      <ul className="dp-list">
+        {payments?.map((p) => (
+          <li key={p.id}>
+            <span>
+              {PROVIDER[p.provider] ?? p.provider} <Tag color={PAYMENT_STATUS[p.status]?.color}>{PAYMENT_STATUS[p.status]?.label ?? p.status}</Tag>
+              <small>
+                {fmtDateTime(p.paidAt ?? p.createdAt)} · {p.txnRef}
+              </small>
+            </span>
+            <span>{money(p.amount)}</span>
+          </li>
+        ))}
+      </ul>
+      {canCancel && (
+        <div className="dp-actions">
+          {b.status === 'PAID' && (
+            <Checkbox checked={full} onChange={(e) => setFull(e.target.checked)}>
+              Hoàn 100% (lỗi từ nhà xe)
+            </Checkbox>
+          )}
+          <Popconfirm
+            title={`Hủy vé ${b.code}?`}
+            description={b.status === 'PENDING_PAYMENT' ? 'Đơn chưa thanh toán, không phải hoàn tiền.' : full || b.status === 'NEEDS_REFUND' ? 'Hoàn toàn bộ tiền cho khách.' : 'Hoàn theo chính sách hủy.'}
+            okText="Hủy vé"
+            cancelText="Không"
+            onConfirm={cancel}
+          >
+            <button className="btn-outline danger">Hủy vé cho khách</button>
+          </Popconfirm>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const SUMMARY: BookingStatus[] = ['PAID', 'PENDING_PAYMENT', 'NEEDS_REFUND', 'CANCELLED', 'EXPIRED'];
+
+export function BookingsPanel() {
+  const [params] = useSearchParams(); // mở từ Tổng quan: ?q=mã vé hoặc ?status=...
+  const initial = params.get('status') as BookingStatus | null;
+  const [text, setText] = useState(params.get('q') ?? '');
+  const [f, setF] = useState<{ q: string; status: BookingStatus | ''; channel: string; from: string; to: string }>({
+    q: params.get('q') ?? '',
+    status: initial && initial in STATUS ? initial : '',
+    channel: '',
+    from: '',
+    to: '',
+  });
+  const [rows, setRows] = useState<Booking[] | null>(null);
+  const [sum, setSum] = useState<{ status: BookingStatus; count: number; amount: number }[]>([]);
+  const [code, setCode] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+  const set = (x: Partial<typeof f>) => setF((old) => ({ ...old, ...x }));
+
+  useEffect(() => {
+    let live = true; // đổi bộ lọc liên tục: chỉ nhận kết quả mới nhất
+    setRows(null);
+    const p = new URLSearchParams(Object.entries(f).filter(([, v]) => v));
+    Promise.all([api<Booking[]>(`/bookings?${p}`), api<typeof sum>(`/bookings/summary?${p}`)])
+      .then(([list, s]) => {
+        if (!live) return;
+        setRows(list);
+        setSum(s);
+        if (f.q && list.length === 1) setCode(list[0].code);
+      })
+      .catch((e) => {
+        if (!live) return;
+        setRows([]);
+        setSum([]);
+        message.error(errMsg(e, 'Không tải được danh sách đơn'));
+      });
+    return () => {
+      live = false;
+    };
+  }, [f, tick]);
+
+  const open = rows?.find((b) => b.code === code) ?? null;
+  const filtered = f.q || f.status || f.channel || f.from;
 
   return (
     <div>
       <RefundDueBox />
+      <div className="mini-kpis">
+        {SUMMARY.map((k) => {
+          const x = sum.find((v) => v.status === k);
+          return (
+            <button key={k} className={f.status === k ? 'on' : ''} aria-pressed={f.status === k} onClick={() => set({ status: f.status === k ? '' : k })}>
+              <span>{STATUS[k].label}</span>
+              <b>{(x?.count ?? 0).toLocaleString('vi-VN')}</b>
+              <small>{money(x?.amount ?? 0)}</small>
+            </button>
+          );
+        })}
+      </div>
       <div className="toolbar">
-        <Input.Search id="bk-q" placeholder="Mã vé, số điện thoại hoặc tên" value={q} onChange={(e) => setQ(e.target.value)} onSearch={load} style={{ maxWidth: 340 }} enterButton="Tìm" />
+        <Input.Search id="bk-q" placeholder="Mã vé, số điện thoại hoặc tên" value={text} allowClear onChange={(e) => setText(e.target.value)} onSearch={(v) => set({ q: v.trim() })} style={{ maxWidth: 320 }} enterButton="Tìm" />
         <Select
           id="bk-status"
-          value={status}
-          onChange={setStatus}
-          style={{ minWidth: 180 }}
-          options={[{ value: '', label: 'Mọi trạng thái' }, ...Object.entries(STATUS).map(([value, s]) => ({ value, label: s.label }))]}
+          value={f.status}
+          onChange={(status) => set({ status })}
+          style={{ minWidth: 170 }}
+          options={[{ value: '', label: 'Mọi trạng thái' }, ...Object.entries(STATUS).map(([value, s]) => ({ value: value as BookingStatus, label: s.label }))]}
         />
-      </div>
-      <Table
-        size="small"
-        rowKey="code"
-        loading={!rows}
-        dataSource={rows ?? []}
-        scroll={{ x: true }}
-        onRow={(b) => ({ onClick: () => setOpen(b), style: { cursor: 'pointer' } })}
-        columns={[
-          { title: 'Mã vé', dataIndex: 'code' },
-          { title: 'Khách', render: (_, b) => `${b.contactName} · ${b.contactPhone}` },
-          { title: 'Chuyến', render: (_, b) => `${fmtDateTime(b.trip.departAt)} · ${b.trip.originCity} → ${b.trip.destinationCity}` },
-          { title: 'Ghế', render: (_, b) => b.seats.map((s) => s.code).join(', ') },
-          { title: 'Tiền', dataIndex: 'totalAmount', render: money, align: 'right' },
-          { title: 'Kênh', dataIndex: 'channel', render: (v) => (v === 'COUNTER' ? 'Tại quầy' : 'Online') },
-          { title: 'Trạng thái', dataIndex: 'status', render: (v: BookingStatus) => <Tag color={STATUS[v].color}>{STATUS[v].label}</Tag> },
-        ]}
-      />
-      <Modal open={!!open} footer={null} onCancel={() => setOpen(null)} width={760} title={`Đơn ${open?.code ?? ''}`} destroyOnHidden>
-        {open && (
-          <TicketCard
-            b={open}
-            actions={
-              (open.status === 'PAID' || open.status === 'PENDING_PAYMENT' || open.status === 'NEEDS_REFUND') && (
-                <>
-                  <Checkbox checked={full} onChange={(e) => setFull(e.target.checked)}>
-                    Hoàn 100% (lỗi từ nhà xe)
-                  </Checkbox>
-                  <Popconfirm title={`Hủy vé ${open.code}?`} description={full || open.status === 'NEEDS_REFUND' ? 'Hoàn toàn bộ tiền cho khách.' : 'Hoàn theo chính sách hủy.'} okText="Hủy vé" cancelText="Không" onConfirm={() => cancel(open)}>
-                    <button className="btn-outline danger">Hủy vé cho khách</button>
-                  </Popconfirm>
-                </>
-              )
-            }
-          />
+        <Select
+          id="bk-channel"
+          value={f.channel}
+          onChange={(channel) => set({ channel })}
+          style={{ minWidth: 130 }}
+          options={[
+            { value: '', label: 'Mọi kênh' },
+            { value: 'ONLINE', label: 'Online' },
+            { value: 'COUNTER', label: 'Tại quầy' },
+          ]}
+        />
+        <DatePicker.RangePicker
+          id="bk-range"
+          format="DD/MM/YYYY"
+          placeholder={['Đặt từ ngày', 'Đến ngày']}
+          value={f.from && f.to ? [dayjs(f.from), dayjs(f.to)] : null}
+          onChange={(v) => set({ from: v?.[0]?.format('YYYY-MM-DD') ?? '', to: v?.[1]?.format('YYYY-MM-DD') ?? '' })}
+        />
+        {filtered && (
+          <button
+            className="btn-ghost"
+            onClick={() => {
+              setText('');
+              setF({ q: '', status: '', channel: '', from: '', to: '' });
+            }}
+          >
+            Xóa bộ lọc
+          </button>
         )}
-      </Modal>
+      </div>
+      <Split
+        title={`Đơn ${open?.code ?? ''}`}
+        open={!!open}
+        onClose={() => setCode(null)}
+        hint="Chọn một đơn để xem chi tiết"
+        list={
+          <>
+            <Table
+              size="small"
+              rowKey="code"
+              loading={!rows}
+              dataSource={rows ?? []}
+              scroll={{ x: true }}
+              rowClassName={(b) => (b.code === code ? 'row-on' : '')}
+              onRow={(b) => ({ onClick: () => setCode(b.code), style: { cursor: 'pointer' } })}
+              columns={[
+                {
+                  title: 'Mã vé',
+                  dataIndex: 'code',
+                  render: (v: string) => (
+                    <button className="link-btn" onClick={() => setCode(v)} aria-label={`Xem đơn ${v}`}>
+                      {v}
+                    </button>
+                  ),
+                },
+                { title: 'Khách', render: (_, b) => `${b.contactName} · ${b.contactPhone}` },
+                { title: 'Chuyến', render: (_, b) => `${fmtDateTime(b.trip.departAt)} · ${b.trip.originCity} → ${b.trip.destinationCity}` },
+                { title: 'Ghế', render: (_, b) => b.seats.map((s) => s.code).join(', ') },
+                { title: 'Tiền', dataIndex: 'totalAmount', render: money, align: 'right', sorter: (a, b) => a.totalAmount - b.totalAmount },
+                { title: 'Trạng thái', dataIndex: 'status', render: (v: BookingStatus) => <Tag color={STATUS[v].color}>{STATUS[v].label}</Tag> },
+              ]}
+            />
+            {rows?.length === 200 && <p className="hint">Chỉ hiện 200 đơn mới nhất. Hãy lọc thêm để tìm đơn cũ hơn.</p>}
+          </>
+        }
+      >
+        {open && <BookingDetail b={open} onChanged={() => setTick((n) => n + 1)} />}
+      </Split>
     </div>
   );
 }
@@ -159,15 +376,50 @@ interface AdminUser {
   createdAt: string;
   _count: { bookings: number };
 }
+interface UserDetail extends Omit<AdminUser, '_count'> {
+  emailVerifiedAt: string | null;
+  bookings: number;
+  paid: number;
+  cancelled: number;
+  spent: number;
+  openSupport: number;
+  recent: { code: string; status: BookingStatus; totalAmount: number; createdAt: string; departAt: string; route: string }[];
+}
+
+const ROLE_LABEL: Record<Role, string> = { CUSTOMER: 'Khách hàng', STAFF: 'Nhân viên', ADMIN: 'Quản trị' };
 
 export function UsersPanel() {
   const { user: me } = useAuth();
   const [q, setQ] = useState('');
+  const [role, setRole] = useState<Role | ''>('');
+  const [locked, setLocked] = useState(false);
   const [rows, setRows] = useState<AdminUser[] | null>(null);
-  const load = () => api<AdminUser[]>(`/admin/users?q=${encodeURIComponent(q)}`).then(setRows).catch(() => setRows([]));
+  const [id, setId] = useState<number | null>(null);
+  const [detail, setDetail] = useState<UserDetail | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const load = () =>
+    api<AdminUser[]>(`/admin/users?q=${encodeURIComponent(q)}`)
+      .then(setRows)
+      .catch((e) => {
+        setRows([]);
+        message.error(errMsg(e, 'Không tải được danh sách người dùng'));
+      });
   useEffect(() => {
     load();
   }, []);
+  useEffect(() => {
+    if (id == null) return;
+    let live = true;
+    setErr(null);
+    setDetail((d) => (d?.id === id ? d : null));
+    api<UserDetail>(`/admin/users/${id}`)
+      .then((r) => live && setDetail(r))
+      .catch((e) => live && setErr(errMsg(e, 'Không tải được thông tin tài khoản')));
+    return () => {
+      live = false;
+    };
+  }, [id, rows]);
+
   const update = async (u: AdminUser, body: { role?: Role; isLocked?: boolean }) => {
     try {
       await api(`/admin/users/${u.id}`, { method: 'PATCH', body });
@@ -177,48 +429,126 @@ export function UsersPanel() {
       message.error(errMsg(e, 'Không cập nhật được'));
     }
   };
+  const all = rows ?? [];
+  const shown = all.filter((u) => (!role || u.role === role) && (!locked || u.isLocked));
+  const cur = all.find((u) => u.id === id) ?? null;
+
   return (
     <div>
+      <div className="mini-kpis">
+        {(Object.keys(ROLE_LABEL) as Role[]).map((r) => (
+          <button key={r} className={role === r ? 'on' : ''} aria-pressed={role === r} onClick={() => setRole(role === r ? '' : r)}>
+            <span>{ROLE_LABEL[r]}</span>
+            <b>{all.filter((u) => u.role === r).length}</b>
+          </button>
+        ))}
+        <button className={locked ? 'on' : ''} aria-pressed={locked} onClick={() => setLocked(!locked)}>
+          <span>Đang bị khóa</span>
+          <b>{all.filter((u) => u.isLocked).length}</b>
+        </button>
+      </div>
       <div className="toolbar">
         <Input.Search id="u-q" placeholder="Tên, email hoặc số điện thoại" value={q} onChange={(e) => setQ(e.target.value)} onSearch={load} style={{ maxWidth: 340 }} enterButton="Tìm" />
       </div>
-      <Table
-        size="small"
-        rowKey="id"
-        loading={!rows}
-        dataSource={rows ?? []}
-        scroll={{ x: true }}
-        columns={[
-          { title: 'Họ tên', dataIndex: 'fullName' },
-          { title: 'Email', dataIndex: 'email' },
-          { title: 'SĐT', dataIndex: 'phone' },
-          { title: 'Số đơn', render: (_, u) => u._count.bookings, align: 'right' },
-          {
-            title: 'Vai trò',
-            dataIndex: 'role',
-            render: (v: Role, u) => (
-              <Select
-                size="small"
-                value={v}
-                disabled={u.id === me?.id}
-                onChange={(role) => update(u, { role })}
-                style={{ width: 130 }}
-                aria-label={`Vai trò của ${u.fullName}`}
-                options={[
-                  { value: 'CUSTOMER', label: 'Khách hàng' },
-                  { value: 'STAFF', label: 'Nhân viên' },
-                  { value: 'ADMIN', label: 'Quản trị' },
-                ]}
-              />
-            ),
-          },
-          {
-            title: 'Khóa',
-            dataIndex: 'isLocked',
-            render: (v: boolean, u) => <Switch size="small" checked={v} disabled={u.id === me?.id} onChange={(isLocked) => update(u, { isLocked })} aria-label={`Khóa tài khoản ${u.fullName}`} />,
-          },
-        ]}
-      />
+      <Split
+        title={cur?.fullName ?? 'Tài khoản'}
+        open={!!cur}
+        onClose={() => setId(null)}
+        hint="Chọn một tài khoản để xem chi tiết"
+        list={
+          <Table
+            size="small"
+            rowKey="id"
+            loading={!rows}
+            dataSource={shown}
+            scroll={{ x: true }}
+            rowClassName={(u) => (u.id === id ? 'row-on' : '')}
+            columns={[
+              {
+                title: 'Họ tên',
+                dataIndex: 'fullName',
+                render: (v: string, u) => (
+                  <button className="link-btn" onClick={() => setId(u.id)} aria-label={`Xem tài khoản ${v}`}>
+                    {v}
+                  </button>
+                ),
+              },
+              { title: 'Email', dataIndex: 'email' },
+              { title: 'SĐT', dataIndex: 'phone' },
+              { title: 'Số đơn', render: (_, u) => u._count.bookings, align: 'right', sorter: (a, b) => a._count.bookings - b._count.bookings },
+              {
+                title: 'Vai trò',
+                dataIndex: 'role',
+                render: (v: Role, u) => (
+                  <Select
+                    size="small"
+                    value={v}
+                    disabled={u.id === me?.id}
+                    onChange={(x) => update(u, { role: x })}
+                    style={{ width: 130 }}
+                    aria-label={`Vai trò của ${u.fullName}`}
+                    options={(Object.keys(ROLE_LABEL) as Role[]).map((r) => ({ value: r, label: ROLE_LABEL[r] }))}
+                  />
+                ),
+              },
+              {
+                title: 'Khóa',
+                dataIndex: 'isLocked',
+                render: (v: boolean, u) => <Switch size="small" checked={v} disabled={u.id === me?.id} onChange={(x) => update(u, { isLocked: x })} aria-label={`Khóa tài khoản ${u.fullName}`} />,
+              },
+            ]}
+          />
+        }
+      >
+        {err && <Alert type="error" showIcon message={err} />}
+        {!err && (!detail || detail.id !== id) && <Skeleton active />}
+        {detail && detail.id === id && (
+          <div className="detail-pane">
+            <div className="dp-head">
+              <b>{detail.fullName}</b>
+              <Tag>{ROLE_LABEL[detail.role]}</Tag>
+              {detail.isLocked && <Tag color="red">Đang bị khóa</Tag>}
+            </div>
+            <p>
+              {detail.email} <Tag color={detail.emailVerifiedAt ? 'green' : 'gold'}>{detail.emailVerifiedAt ? 'Email đã xác minh' : 'Email chưa xác minh'}</Tag>
+              <br />
+              {detail.phone || 'Chưa có số điện thoại'}
+              <br />
+              Tạo tài khoản ngày {fmtDay(detail.createdAt)}
+            </p>
+            <div className="dp-stats">
+              <span>
+                <b>{money(detail.spent)}</b>Đã chi (không gồm đơn hủy)
+              </span>
+              <span>
+                <b>{detail.bookings}</b>Tổng số đơn
+              </span>
+              <span>
+                <b>{detail.paid}</b>Đã thanh toán
+              </span>
+              <span>
+                <b>{detail.cancelled}</b>Đã hủy
+              </span>
+            </div>
+            {detail.openSupport > 0 && <Alert type="warning" showIcon message={`Có ${detail.openSupport} yêu cầu hỗ trợ chưa trả lời`} />}
+            <h4>Đơn gần đây</h4>
+            {!detail.recent.length && <p className="muted">Chưa có đơn nào.</p>}
+            <ul className="dp-list">
+              {detail.recent.map((x) => (
+                <li key={x.code}>
+                  <span>
+                    <Link to={`?muc=ve&q=${x.code}`}>{x.code}</Link> <Tag color={STATUS[x.status].color}>{STATUS[x.status].label}</Tag>
+                    <small>
+                      {fmtDateTime(x.departAt)} · {x.route}
+                    </small>
+                  </span>
+                  <span>{money(x.totalAmount)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Split>
     </div>
   );
 }
@@ -285,8 +615,29 @@ export function CouponsPanel() {
   };
 
   const now = new Date().toISOString();
+  const soon = new Date(Date.now() + 7 * 864e5).toISOString();
+  const usedUp = (c: Coupon) => c.usageLimit != null && c.usedCount >= c.usageLimit;
+  const live = rows.filter((c) => c.isActive && c.validFrom <= now && c.validTo >= now && !usedUp(c));
   return (
     <div>
+      <div className="mini-kpis">
+        <div>
+          <span>Đang dùng được</span>
+          <b>{live.length}</b>
+        </div>
+        <div>
+          <span>Hết hạn trong 7 ngày tới</span>
+          <b>{live.filter((c) => c.validTo <= soon).length}</b>
+        </div>
+        <div>
+          <span>Đã hết lượt</span>
+          <b>{rows.filter(usedUp).length}</b>
+        </div>
+        <div>
+          <span>Lượt đang được tính</span>
+          <b>{rows.reduce((n, c) => n + c.usedCount, 0)}</b>
+        </div>
+      </div>
       <div className="toolbar">
         <button className="btn-primary" onClick={() => setAdding(true)}>
           Tạo mã giảm giá

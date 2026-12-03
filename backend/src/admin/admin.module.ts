@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpStatus, Injectable, Module, Param, Patch, Post, Query, Res } from '@nestjs/common';
 import { IsOmittable, IsYmd, ParseIdPipe } from '../common/validation';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { BookingStatus, Prisma, Role, TripSeatStatus } from '@prisma/client';
+import { BookingStatus, PaymentStatus, Prisma, Role, SupportStatus, TripSeatStatus, TripStatus } from '@prisma/client';
 import { IsBoolean, IsEnum, IsString, Length } from 'class-validator';
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
@@ -25,7 +25,16 @@ export class StatsQuery {
   @IsYmd() to: string;
 }
 
+const DAY_MS = 86_400_000;
 const vnStart = (ymd: string) => new Date(`${ymd}T00:00:00+07:00`);
+/** Ngày theo giờ Việt Nam, dạng YYYY-MM-DD */
+const vnYmd = (d: Date) => new Date(d.getTime() + 7 * 3_600_000).toISOString().slice(0, 10);
+/**
+ * Ngày theo giờ Việt Nam của một cột thời gian. Cột lưu giờ UTC không kèm múi giờ nên phải khai báo UTC trước
+ * rồi mới đổi sang giờ Việt Nam; bỏ bước đầu thì chuyến chạy trước 14:00 bị tính vào hôm trước.
+ */
+const vnDay = (col: string) => Prisma.raw(`to_char(${col} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD')`);
+const pct = (part: number, total: number) => (total ? Math.round((part / total) * 1000) / 10 : 0);
 
 @Injectable()
 export class AdminService {
@@ -48,6 +57,53 @@ export class AdminService {
     // Khóa tài khoản: hủy luôn mọi token đã cấp, mở khóa lại cũng phải đăng nhập lại
     const data = dto.isLocked ? { ...dto, tokenVersion: { increment: 1 } } : dto;
     return this.prisma.user.update({ where: { id }, data, select: { id: true, role: true, isLocked: true } });
+  }
+
+  /** Chi tiết một tài khoản: chi tiêu, số đơn theo trạng thái, đơn gần đây. Không trả mật khẩu. */
+  async userDetail(id: number) {
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: { id: true, fullName: true, email: true, phone: true, role: true, isLocked: true, createdAt: true, emailVerifiedAt: true },
+    });
+    if (!user) throw notFound('người dùng');
+    const [groups, recent, openSupport] = await Promise.all([
+      this.prisma.booking.groupBy({ by: ['status'], where: { userId: id }, _count: true, _sum: { totalAmount: true } }),
+      this.prisma.booking.findMany({
+        where: { userId: id },
+        select: { code: true, status: true, totalAmount: true, createdAt: true, trip: { select: { departAt: true, route: { select: { originCity: true, destinationCity: true } } } } },
+        orderBy: { createdAt: 'desc' },
+        take: 5,
+      }),
+      this.prisma.supportRequest.count({ where: { userId: id, status: SupportStatus.OPEN } }),
+    ]);
+    const of = (s: BookingStatus) => groups.find((g) => g.status === s);
+    return {
+      ...user,
+      bookings: groups.reduce((n, g) => n + g._count, 0),
+      paid: of(BookingStatus.PAID)?._count ?? 0,
+      cancelled: of(BookingStatus.CANCELLED)?._count ?? 0,
+      spent: of(BookingStatus.PAID)?._sum.totalAmount ?? 0,
+      openSupport,
+      recent: recent.map((b) => ({
+        code: b.code,
+        status: b.status,
+        totalAmount: b.totalAmount,
+        createdAt: b.createdAt,
+        departAt: b.trip.departAt,
+        route: `${b.trip.route.originCity} → ${b.trip.route.destinationCity}`,
+      })),
+    };
+  }
+
+  /** Lịch sử giao dịch của một đơn. Không trả rawData và link thanh toán. */
+  async bookingPayments(code: string) {
+    const b = await this.prisma.booking.findUnique({ where: { code: code.toUpperCase() }, select: { id: true } });
+    if (!b) throw notFound('đơn đặt vé');
+    return this.prisma.payment.findMany({
+      where: { bookingId: b.id },
+      select: { id: true, provider: true, txnRef: true, amount: true, status: true, paidAt: true, createdAt: true },
+      orderBy: { id: 'asc' },
+    });
   }
 
   // ---------- F32 tri thức chatbot, lịch sử chat ----------
@@ -82,28 +138,147 @@ export class AdminService {
     return this.prisma.mailLog.findMany({ orderBy: { id: 'desc' }, take: 200 });
   }
 
+  // ---------- Tổng quan ----------
+
+  /** Doanh thu bán trong khoảng [from, to): theo ngày thanh toán, chỉ tính đơn đang ở trạng thái PAID */
+  private async sales(from: Date, to: Date) {
+    const [r] = await this.prisma.$queryRaw<{ revenue: bigint | null; bookings: bigint; tickets: bigint | null }[]>(Prisma.sql`
+      SELECT SUM(b.total_amount) AS revenue, COUNT(*) AS bookings,
+             SUM((SELECT COUNT(*) FROM booking_items bi WHERE bi.booking_id = b.id)) AS tickets
+      FROM bookings b JOIN payments p ON p.booking_id = b.id AND p.status = 'SUCCESS'
+      WHERE b.status = 'PAID' AND p.paid_at >= ${from} AND p.paid_at < ${to}`);
+    return { revenue: Number(r.revenue ?? 0), bookings: Number(r.bookings), tickets: Number(r.tickets ?? 0) };
+  }
+
+  /** Số liệu hôm nay, việc cần xử lý, chuyến sắp chạy và đơn mới */
+  async overview(now = new Date()) {
+    const today = vnYmd(now);
+    const t0 = vnStart(today);
+    const t1 = new Date(t0.getTime() + DAY_MS);
+    const week = new Date(t0.getTime() - 6 * DAY_MS);
+    const month = vnStart(`${today.slice(0, 7)}-01`);
+    const last30 = new Date(t0.getTime() - 29 * DAY_MS);
+
+    const [sToday, sYesterday, sMonth, byDay, topRoutes, refundDue, needsRefund, pending, support, tripsToday, trips, recent] = await Promise.all([
+      this.sales(t0, t1),
+      this.sales(new Date(t0.getTime() - DAY_MS), t0),
+      this.sales(month, t1),
+      this.prisma.$queryRaw<{ day: string; revenue: bigint; bookings: bigint }[]>(Prisma.sql`
+        SELECT ${vnDay('p.paid_at')} AS day, SUM(b.total_amount) AS revenue, COUNT(*) AS bookings
+        FROM bookings b JOIN payments p ON p.booking_id = b.id AND p.status = 'SUCCESS'
+        WHERE b.status = 'PAID' AND p.paid_at >= ${week} AND p.paid_at < ${t1}
+        GROUP BY 1 ORDER BY 1`),
+      this.prisma.$queryRaw<{ route: string; revenue: bigint; bookings: bigint }[]>(Prisma.sql`
+        SELECT r.origin_city || ' → ' || r.destination_city AS route, SUM(b.total_amount) AS revenue, COUNT(*) AS bookings
+        FROM bookings b JOIN payments p ON p.booking_id = b.id AND p.status = 'SUCCESS'
+             JOIN trips t ON t.id = b.trip_id JOIN routes r ON r.id = t.route_id
+        WHERE b.status = 'PAID' AND p.paid_at >= ${last30} AND p.paid_at < ${t1}
+        GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5`),
+      this.prisma.payment.aggregate({ where: { status: PaymentStatus.REFUND_DUE }, _count: true, _sum: { amount: true } }),
+      this.prisma.booking.count({ where: { status: BookingStatus.NEEDS_REFUND } }),
+      this.prisma.booking.count({ where: { status: BookingStatus.PENDING_PAYMENT, expiresAt: { gt: now } } }),
+      this.prisma.supportRequest.count({ where: { status: SupportStatus.OPEN } }),
+      this.prisma.trip.count({ where: { departAt: { gte: t0, lt: t1 }, status: { not: TripStatus.CANCELLED } } }),
+      this.prisma.trip.findMany({
+        where: { status: TripStatus.SCHEDULED, departAt: { gt: now, lte: new Date(now.getTime() + DAY_MS) } },
+        include: { route: { include: { operator: { select: { name: true } } } }, bus: true, tripSeats: { select: { status: true } } },
+        orderBy: { departAt: 'asc' },
+      }),
+      this.prisma.booking.findMany({
+        select: { code: true, status: true, channel: true, totalAmount: true, contactName: true, createdAt: true, trip: { select: { route: { select: { originCity: true, destinationCity: true } } } } },
+        orderBy: { createdAt: 'desc' },
+        take: 6,
+      }),
+    ]);
+    const upcoming = trips.map((t) => {
+      const sold = t.tripSeats.filter((s) => s.status === TripSeatStatus.SOLD).length;
+      return {
+        id: t.id,
+        departAt: t.departAt,
+        route: `${t.route.originCity} → ${t.route.destinationCity}`,
+        operatorName: t.route.operator.name,
+        plateNumber: t.bus.plateNumber,
+        sold,
+        total: t.tripSeats.length,
+        occupancy: pct(sold, t.tripSeats.length),
+      };
+    });
+    return {
+      today,
+      sales: { today: sToday, yesterday: sYesterday, month: sMonth },
+      tripsToday,
+      todo: {
+        refundDue: refundDue._count,
+        refundDueAmount: refundDue._sum.amount ?? 0,
+        needsRefund,
+        pendingPayment: pending,
+        openSupport: support,
+        emptyTrips: upcoming.filter((t) => t.sold === 0).length,
+      },
+      byDay: byDay.map((d) => ({ day: d.day, revenue: Number(d.revenue), bookings: Number(d.bookings) })),
+      topRoutes: topRoutes.map((r) => ({ route: r.route, revenue: Number(r.revenue), bookings: Number(r.bookings) })),
+      upcomingCount: upcoming.length,
+      upcoming: upcoming.slice(0, 8),
+      recent: recent.map(({ trip, ...b }) => ({ ...b, route: `${trip.route.originCity} → ${trip.route.destinationCity}` })),
+    };
+  }
+
   // ---------- F30 thống kê ----------
+
+  /** Số liệu tổng của một kỳ, theo ngày khởi hành */
+  private async periodTotals(from: Date, to: Date) {
+    const trip = { departAt: { gte: from, lt: to } };
+    const where = { status: BookingStatus.PAID, trip };
+    const [agg, tickets, cancelled, seats, sold, trips] = await Promise.all([
+      this.prisma.booking.aggregate({ where, _sum: { totalAmount: true, discountAmount: true }, _count: true }),
+      this.prisma.bookingItem.count({ where: { booking: where } }),
+      // Chỉ tính đơn hủy sau khi đã trả tiền (có ghi số tiền hoàn)
+      this.prisma.booking.aggregate({ where: { status: BookingStatus.CANCELLED, refundAmount: { not: null }, trip }, _count: true, _sum: { refundAmount: true } }),
+      this.prisma.tripSeat.count({ where: { trip } }),
+      this.prisma.tripSeat.count({ where: { trip, status: TripSeatStatus.SOLD } }),
+      this.prisma.trip.count({ where: trip }),
+    ]);
+    return {
+      trips,
+      revenue: agg._sum.totalAmount ?? 0,
+      discount: agg._sum.discountAmount ?? 0,
+      bookings: agg._count,
+      tickets,
+      occupancy: pct(sold, seats),
+      cancelled: cancelled._count,
+      refunded: cancelled._sum.refundAmount ?? 0,
+      cancelRate: pct(cancelled._count, cancelled._count + agg._count),
+    };
+  }
+
   async stats(q: StatsQuery) {
     const from = vnStart(q.from);
-    const to = new Date(vnStart(q.to).getTime() + 86_400_000);
+    const to = new Date(vnStart(q.to).getTime() + DAY_MS);
     if (to <= from) throw new AppException(ErrorCode.VALIDATION_FAILED, 'Khoảng ngày không hợp lệ');
-    const paidWhere = { status: BookingStatus.PAID, trip: { departAt: { gte: from, lt: to } } };
+    // Kỳ trước dài bằng kỳ này. Kỳ chưa kết thúc (còn ngày ở tương lai) thì không so sánh.
+    const prevFrom = new Date(from.getTime() * 2 - to.getTime());
+    const comparable = q.to <= vnYmd(new Date());
 
-    const [agg, tickets, byDay, byRoute, trips] = await Promise.all([
-      this.prisma.booking.aggregate({ where: paidWhere, _sum: { totalAmount: true, discountAmount: true }, _count: true }),
-      this.prisma.bookingItem.count({ where: { booking: paidWhere } }),
-      this.prisma.$queryRaw<{ day: string; revenue: bigint; bookings: bigint }[]>(Prisma.sql`
-        SELECT to_char(t.depart_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') AS day,
-               SUM(b.total_amount) AS revenue, COUNT(*) AS bookings
-        FROM bookings b JOIN trips t ON t.id = b.trip_id
+    /** Gộp theo một cột. Tiền lấy từ đơn (đã trừ giảm giá) nên tổng các dòng bằng doanh thu. */
+    const groupBy = (col: string) =>
+      this.prisma.$queryRaw<{ name: string; revenue: bigint; bookings: bigint; tickets: bigint }[]>(Prisma.sql`
+        SELECT ${Prisma.raw(col)} AS name, SUM(b.total_amount) AS revenue, COUNT(*) AS bookings,
+               SUM((SELECT COUNT(*) FROM booking_items bi WHERE bi.booking_id = b.id)) AS tickets
+        FROM bookings b JOIN trips t ON t.id = b.trip_id JOIN routes r ON r.id = t.route_id JOIN operators o ON o.id = r.operator_id
+             LEFT JOIN payments p ON p.booking_id = b.id AND p.status = 'SUCCESS'
         WHERE b.status = 'PAID' AND t.depart_at >= ${from} AND t.depart_at < ${to}
-        GROUP BY 1 ORDER BY 1`),
-      this.prisma.$queryRaw<{ route: string; revenue: bigint; tickets: bigint }[]>(Prisma.sql`
-        SELECT r.origin_city || ' → ' || r.destination_city AS route,
-               SUM(bi.price) AS revenue, COUNT(bi.id) AS tickets
-        FROM booking_items bi JOIN bookings b ON b.id = bi.booking_id JOIN trips t ON t.id = b.trip_id JOIN routes r ON r.id = t.route_id
-        WHERE b.status = 'PAID' AND t.depart_at >= ${from} AND t.depart_at < ${to}
-        GROUP BY 1 ORDER BY 2 DESC`),
+        GROUP BY 1 ORDER BY 2 DESC, 1`);
+    const num = (rows: { name: string; revenue: bigint; bookings: bigint; tickets: bigint }[]) =>
+      rows.map((x) => ({ name: x.name, revenue: Number(x.revenue), bookings: Number(x.bookings), tickets: Number(x.tickets) }));
+
+    const [total, previous, byDay, byRoute, byOperator, byProvider, byChannel, trips] = await Promise.all([
+      this.periodTotals(from, to),
+      comparable ? this.periodTotals(prevFrom, from) : null,
+      groupBy(vnDay('t.depart_at').sql),
+      groupBy("r.origin_city || ' → ' || r.destination_city"),
+      groupBy('o.name'),
+      groupBy("COALESCE(p.provider, 'khac')"),
+      groupBy('b.channel::text'),
       this.prisma.trip.findMany({
         where: { departAt: { gte: from, lt: to } },
         include: { route: true, bus: true, tripSeats: { select: { status: true } } },
@@ -111,7 +286,7 @@ export class AdminService {
       }),
     ]);
     const tripRows = trips.map((t) => {
-      const total = t.tripSeats.length;
+      const seats = t.tripSeats.length;
       const sold = t.tripSeats.filter((s) => s.status === TripSeatStatus.SOLD).length;
       return {
         id: t.id,
@@ -120,23 +295,21 @@ export class AdminService {
         busType: t.bus.busType,
         status: t.status,
         sold,
-        total,
-        occupancy: total ? Math.round((sold / total) * 1000) / 10 : 0,
+        total: seats,
+        occupancy: pct(sold, seats),
       };
     });
-    const seatsTotal = tripRows.reduce((s, t) => s + t.total, 0);
-    const seatsSold = tripRows.reduce((s, t) => s + t.sold, 0);
     return {
       from: q.from,
       to: q.to,
-      revenue: agg._sum.totalAmount ?? 0,
-      discount: agg._sum.discountAmount ?? 0,
-      bookings: agg._count,
-      tickets,
+      ...total,
+      previous: previous && { ...previous, from: vnYmd(prevFrom), to: vnYmd(new Date(from.getTime() - 1)) },
       trips: tripRows.length,
-      occupancy: seatsTotal ? Math.round((seatsSold / seatsTotal) * 1000) / 10 : 0,
-      byDay: byDay.map((d) => ({ day: d.day, revenue: Number(d.revenue), bookings: Number(d.bookings) })),
-      byRoute: byRoute.map((r) => ({ route: r.route, revenue: Number(r.revenue), tickets: Number(r.tickets) })),
+      byDay: num(byDay).map(({ name, ...x }) => ({ day: name, ...x })),
+      byRoute: num(byRoute).map(({ name, ...x }) => ({ route: name, ...x })),
+      byOperator: num(byOperator),
+      byProvider: num(byProvider),
+      byChannel: num(byChannel),
       tripRows,
     };
   }
@@ -159,6 +332,9 @@ export class AdminService {
       { k: 'Số vé (ghế) đã bán', v: s.tickets },
       { k: 'Số chuyến', v: s.trips },
       { k: 'Tỉ lệ lấp đầy trung bình (%)', v: s.occupancy },
+      { k: 'Đơn hủy sau khi thanh toán', v: s.cancelled },
+      { k: 'Tiền hoàn cho đơn hủy (VNĐ)', v: s.refunded },
+      { k: 'Tỉ lệ hủy (%)', v: s.cancelRate },
     ]);
     head(sum);
     const d = wb.addWorksheet('Theo ngày');
@@ -169,6 +345,24 @@ export class AdminService {
     r.columns = [{ header: 'Tuyến', key: 'route', width: 34 }, { header: 'Doanh thu (VNĐ)', key: 'revenue', width: 18 }, { header: 'Số vé', key: 'tickets', width: 10 }];
     r.addRows(s.byRoute);
     head(r);
+    const extra = (
+      [
+        ['Theo nhà xe', 'Nhà xe', s.byOperator, {}],
+        ['Theo phương thức', 'Phương thức thanh toán', s.byProvider, { mock: 'Cổng giả lập', vnpay: 'VNPay', cash: 'Tiền mặt', khac: 'Khác' }],
+        ['Theo kênh bán', 'Kênh bán', s.byChannel, { ONLINE: 'Online', COUNTER: 'Tại quầy' }],
+      ] as [string, string, typeof s.byOperator, Record<string, string>][]
+    ).map(([title, header, rows, label]) => {
+      const ws = wb.addWorksheet(title);
+      ws.columns = [
+        { header, key: 'name', width: 30 },
+        { header: 'Doanh thu (VNĐ)', key: 'revenue', width: 18 },
+        { header: 'Số đơn', key: 'bookings', width: 10 },
+        { header: 'Số vé', key: 'tickets', width: 10 },
+      ];
+      ws.addRows(rows.map((x) => ({ ...x, name: label[x.name] ?? x.name })));
+      head(ws);
+      return ws;
+    });
     const t = wb.addWorksheet('Lấp đầy theo chuyến');
     t.columns = [
       { header: 'Mã chuyến', key: 'id', width: 10 },
@@ -186,7 +380,7 @@ export class AdminService {
       })),
     );
     head(t);
-    for (const ws of [sum, d, r]) ws.getColumn(2).numFmt = '#,##0';
+    for (const ws of [sum, d, r, ...extra]) ws.getColumn(2).numFmt = '#,##0';
     return Buffer.from(await wb.xlsx.writeBuffer());
   }
 }
@@ -201,6 +395,11 @@ export class AdminController {
   @Get('users')
   users(@Query('q') q?: string) {
     return this.admin.users(q);
+  }
+
+  @Get('users/:id')
+  userDetail(@Param('id', ParseIdPipe) id: number) {
+    return this.admin.userDetail(id);
   }
 
   @Patch('users/:id')
@@ -243,6 +442,18 @@ export class AdminController {
   @Get('mails')
   mails() {
     return this.admin.mails();
+  }
+
+  /** Tổng quan: số liệu hôm nay, việc cần xử lý, chuyến sắp chạy, đơn mới */
+  @Get('overview')
+  overview() {
+    return this.admin.overview();
+  }
+
+  /** Lịch sử giao dịch thanh toán của một đơn */
+  @Get('bookings/:code/payments')
+  bookingPayments(@Param('code') code: string) {
+    return this.admin.bookingPayments(code);
   }
 
   @Get('stats')

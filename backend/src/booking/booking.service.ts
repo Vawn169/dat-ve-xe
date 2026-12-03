@@ -579,21 +579,35 @@ export class BookingService {
 
   // ---------------- Quản trị ----------------
 
-  async adminList(q: ListBookingsQuery) {
+  private adminWhere(q: ListBookingsQuery): Prisma.BookingWhereInput {
     const s = q.q?.trim();
-    const rows = await this.prisma.booking.findMany({
-      where: {
-        status: q.status,
-        tripId: q.tripId,
-        OR: s
-          ? [{ code: { contains: s.toUpperCase() } }, { contactPhone: { contains: s } }, { contactName: { contains: s, mode: 'insensitive' } }]
-          : undefined,
+    return {
+      tripId: q.tripId,
+      channel: q.channel,
+      createdAt: {
+        gte: q.from ? new Date(`${q.from}T00:00:00+07:00`) : undefined,
+        lt: q.to ? new Date(new Date(`${q.to}T00:00:00+07:00`).getTime() + 86_400_000) : undefined,
       },
+      OR: s
+        ? [{ code: { contains: s.toUpperCase() } }, { contactPhone: { contains: s } }, { contactName: { contains: s, mode: 'insensitive' } }]
+        : undefined,
+    };
+  }
+
+  async adminList(q: ListBookingsQuery) {
+    const rows = await this.prisma.booking.findMany({
+      where: { ...this.adminWhere(q), status: q.status },
       include: BOOKING_INCLUDE,
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
     return rows.map((b) => this.view(b));
+  }
+
+  /** Số đơn và tổng tiền theo từng trạng thái, cùng bộ lọc với danh sách (bỏ qua lọc trạng thái) */
+  async adminSummary(q: ListBookingsQuery) {
+    const rows = await this.prisma.booking.groupBy({ by: ['status'], where: this.adminWhere(q), _count: true, _sum: { totalAmount: true } });
+    return rows.map((r) => ({ status: r.status, count: r._count, amount: r._sum.totalAmount ?? 0 }));
   }
 
   /** Khóa / mở ghế không bán trên một chuyến (F26) */

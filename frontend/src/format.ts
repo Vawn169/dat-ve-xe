@@ -46,6 +46,17 @@ export const STATUS: Record<BookingStatus, { label: string; color: string }> = {
   NEEDS_REFUND: { label: 'Chờ hoàn tiền', color: 'volcano' },
 };
 
+/** Phương thức thanh toán */
+export const PROVIDER: Record<string, string> = { mock: 'Cổng giả lập', vnpay: 'VNPay', cash: 'Tiền mặt', khac: 'Khác' };
+
+export const PAYMENT_STATUS: Record<string, { label: string; color: string }> = {
+  PENDING: { label: 'Đang chờ', color: 'gold' },
+  SUCCESS: { label: 'Thành công', color: 'green' },
+  FAILED: { label: 'Thất bại', color: 'red' },
+  REFUNDED: { label: 'Đã hoàn', color: 'default' },
+  REFUND_DUE: { label: 'Cần hoàn riêng', color: 'volcano' },
+};
+
 export const GENDER: Record<string, string> = { MALE: 'Nam', FEMALE: 'Nữ', OTHER: 'Khác' };
 
 /** Link mở vị trí điểm đón/trả trên Google Maps (F11) */

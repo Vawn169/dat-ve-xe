@@ -1,4 +1,4 @@
-import { BookingStatus, Gender } from '@prisma/client';
+import { BookingChannel, BookingStatus, Gender } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -18,7 +18,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { INT4_MAX } from '../../common/validation';
+import { INT4_MAX, IsYmd } from '../../common/validation';
 
 const PHONE = /^0\d{9}$/;
 const PHONE_MSG = 'Số điện thoại phải gồm 10 số và bắt đầu bằng 0';
@@ -95,6 +95,10 @@ export class ListBookingsQuery {
   @IsOptional() @Type(() => Number) @IsInt() @Max(INT4_MAX) tripId?: number;
   /** Tìm theo mã vé, số điện thoại, tên */
   @IsOptional() @IsString() q?: string;
+  @IsOptional() @IsEnum(BookingChannel) channel?: BookingChannel;
+  /** Ngày đặt từ / đến, theo giờ Việt Nam (YYYY-MM-DD) */
+  @IsOptional() @IsYmd() from?: string;
+  @IsOptional() @IsYmd() to?: string;
 }
 
 export class ChangeTripDto {
