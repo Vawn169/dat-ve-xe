@@ -1,7 +1,8 @@
 import { resolveCities } from '../common/cities';
 import { BOOKING_CUTOFF_MINUTES, pickupDeadline, tripDeadline } from '../common/booking-cutoff';
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { Prisma, TripSeatStatus, TripStatus } from '@prisma/client';
+import { Prisma, StopType, TripSeatStatus, TripStatus } from '@prisma/client';
+import { segmentFare, soldOverlap } from '../booking/segment';
 import { AppException, ErrorCode, notFound } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -45,7 +46,15 @@ export class CatalogService {
     return route;
   }
 
+  /** Điểm giữa đường phải có thành phố (để tìm theo chặng) */
+  private checkStops(stops?: { type: StopType; city?: string }[]) {
+    if (stops?.some((s) => s.type === StopType.BOTH && !s.city?.trim())) {
+      throw new AppException(ErrorCode.VALIDATION_FAILED, 'Điểm dừng giữa đường (vừa đón vừa trả) cần ghi thành phố');
+    }
+  }
+
   async createRoute(dto: CreateRouteDto) {
+    this.checkStops(dto.stops);
     const { stops, operatorId, ...data } = dto;
     return this.prisma.route.create({
       data: { ...data, operatorId: await this.operatorId(operatorId), stops: { create: stops } },
@@ -56,6 +65,7 @@ export class CatalogService {
   /** Sửa tuyến. Nếu gửi danh sách điểm dừng thì cập nhật theo thứ tự (điểm đã có đơn đặt không xóa được). */
   async updateRoute(id: number, dto: UpdateRouteDto) {
     await this.getRoute(id);
+    this.checkStops(dto.stops);
     const { stops, ...data } = dto;
     return this.prisma.$transaction(async (tx) => {
       await tx.route.update({ where: { id }, data });
@@ -146,8 +156,13 @@ export class CatalogService {
    */
   /** Danh sách tên thành phố có trong các tuyến đang chạy (để so khớp không dấu, tên gọi khác) */
   private async routeCities() {
-    const rows = await this.prisma.route.findMany({ where: { isActive: true }, select: { originCity: true, destinationCity: true } });
-    return { origins: [...new Set(rows.map((r) => r.originCity))], dests: [...new Set(rows.map((r) => r.destinationCity))] };
+    const rows = await this.prisma.route.findMany({
+      where: { isActive: true },
+      select: { originCity: true, destinationCity: true, stops: { where: { type: StopType.BOTH, city: { not: null } }, select: { city: true } } },
+    });
+    // Điểm giữa đường vừa lên vừa xuống được nên có ở cả hai danh sách
+    const mid = rows.flatMap((r) => r.stops.map((s) => s.city as string));
+    return { origins: [...new Set([...rows.map((r) => r.originCity), ...mid])], dests: [...new Set([...rows.map((r) => r.destinationCity), ...mid])] };
   }
 
   async searchTrips(q: SearchTripsDto) {
@@ -165,8 +180,11 @@ export class CatalogService {
         bus: q.busType ? { busType: q.busType } : undefined,
         route: {
           isActive: true,
-          originCity: { in: fromCities },
-          destinationCity: { in: toCities },
+          // Đi trọn tuyến, hoặc lên/xuống ở điểm giữa đường (bán theo chặng)
+          AND: [
+            { OR: [{ originCity: { in: fromCities } }, { stops: { some: { type: StopType.BOTH, city: { in: fromCities } } } }] },
+            { OR: [{ destinationCity: { in: toCities } }, { stops: { some: { type: StopType.BOTH, city: { in: toCities } } } }] },
+          ],
         },
       },
       include: {
@@ -175,7 +193,7 @@ export class CatalogService {
             originCity: true,
             destinationCity: true,
             operator: { select: { id: true, name: true, logoUrl: true } },
-            stops: { select: { id: true, name: true, type: true, offsetMinutes: true }, orderBy: { orderNo: 'asc' } },
+            stops: { select: { id: true, name: true, type: true, offsetMinutes: true, orderNo: true, city: true }, orderBy: { orderNo: 'asc' } },
           },
         },
         bus: { select: { busType: true, amenities: true, photos: true } },
@@ -183,20 +201,40 @@ export class CatalogService {
       },
       orderBy: { departAt: 'asc' },
     });
+
+    // Chặng khách cần trên từng chuyến: điểm lên ở thành phố đi, điểm xuống ở thành phố đến, lên trước xuống sau
+    const legs = new Map<number, Leg>();
+    for (const t of trips) {
+      const leg = pickLeg(t.route, fromCities, toCities);
+      if (leg) legs.set(t.id, leg);
+    }
+    const found = trips.filter((t) => legs.has(t.id));
+    // Chuyến đi theo chặng: ghế còn trống = ghế không khóa và không có vé chồng lên chặng đó
+    const segSeats = new Map<number, number>();
+    for (const t of found) {
+      const leg = legs.get(t.id)!;
+      if (!leg.partial) continue;
+      const seats = await this.prisma.tripSeat.findMany({ where: { tripId: t.id, status: { not: TripSeatStatus.BLOCKED } }, select: { id: true, status: true } });
+      const sold = await soldOverlap(this.prisma, seats.filter((x) => x.status === TripSeatStatus.SOLD).map((x) => x.id), { from: leg.pickups[0].orderNo, to: leg.dropoffs[leg.dropoffs.length - 1].orderNo });
+      segSeats.set(t.id, seats.length - sold.size);
+    }
     const ratings = await this.ratingsByRoute();
     // Tổng số ghế theo sơ đồ của từng xe (để hiện "còn x/y chỗ")
     const busIds = [...new Set(trips.map((t) => t.busId))];
     const buses = await this.prisma.bus.findMany({ where: { id: { in: busIds } }, select: { id: true, layout: { select: { _count: { select: { seats: true } } } } } });
     const seatTotals = new Map(buses.map((b) => [b.id, b.layout._count.seats]));
 
-    const list = trips
-      .filter((t) => tripDeadline(t.departAt, t.route.stops) > now)
+    const list = found
+      .filter((t) => tripDeadline(t.departAt, legs.get(t.id)!.pickups) > now)
       .filter((t) => {
         const hour = (t.departAt.getUTCHours() + 7) % 24; // Việt Nam UTC+7, không đổi giờ theo mùa
         return (q.hourFrom === undefined || hour >= q.hourFrom) && (q.hourTo === undefined || hour <= q.hourTo);
       })
       .map((t) => {
         const r = ratings.get(t.routeId);
+        const leg = legs.get(t.id)!;
+        const first = leg.pickups[0];
+        const last = leg.dropoffs[leg.dropoffs.length - 1];
         const stop = (s: { id: number; name: string; offsetMinutes: number }) => ({ id: s.id, name: s.name, offsetMinutes: s.offsetMinutes });
         return {
           id: t.id,
@@ -211,13 +249,23 @@ export class CatalogService {
           operatorLogo: t.route.operator.logoUrl,
           photos: t.bus.photos,
           totalSeats: seatTotals.get(t.busId) ?? t._count.tripSeats,
-          pickups: t.route.stops.filter((s) => s.type !== 'DROPOFF').map((s) => ({ ...stop(s), open: pickupDeadline(t.departAt, s.offsetMinutes) > now })),
-          bookingDeadline: tripDeadline(t.departAt, t.route.stops),
+          pickups: leg.pickups.map((s) => ({ ...stop(s), open: pickupDeadline(t.departAt, s.offsetMinutes) > now })),
+          bookingDeadline: tripDeadline(t.departAt, leg.pickups),
           cutoffMinutes: BOOKING_CUTOFF_MINUTES,
-          dropoffs: t.route.stops.filter((s) => s.type !== 'PICKUP').map(stop),
+          dropoffs: leg.dropoffs.map(stop),
           originCity: t.route.originCity,
           destinationCity: t.route.destinationCity,
-          availableSeats: t._count.tripSeats,
+          availableSeats: segSeats.get(t.id) ?? t._count.tripSeats,
+          /** Có khi khách đi một chặng của tuyến (lên hoặc xuống ở điểm giữa đường): giờ lên/xuống và giá của chặng */
+          segment: leg.partial
+            ? {
+                fromCity: leg.fromCity,
+                toCity: leg.toCity,
+                departAt: new Date(t.departAt.getTime() + first.offsetMinutes * 60_000),
+                arriveAt: new Date(t.departAt.getTime() + last.offsetMinutes * 60_000),
+                fare: segmentFare(t.basePrice, t.route.stops, first.id, last.id),
+              }
+            : null,
           rating: r?.avg ?? null,
           ratingCount: r?.count ?? 0,
         };
@@ -225,7 +273,7 @@ export class CatalogService {
       .filter((t) => q.minRating === undefined || (t.rating ?? 0) >= q.minRating);
 
     const sorters: Record<string, (a: (typeof list)[0], b: (typeof list)[0]) => number> = {
-      price: (a, b) => a.basePrice - b.basePrice,
+      price: (a, b) => (a.segment?.fare ?? a.basePrice) - (b.segment?.fare ?? b.basePrice),
       seats: (a, b) => b.availableSeats - a.availableSeats,
       rating: (a, b) => (b.rating ?? 0) - (a.rating ?? 0),
     };
@@ -361,4 +409,30 @@ export class CatalogService {
       throw new AppException(ErrorCode.CONFLICT, 'Chuyến không ở trạng thái có thể thay đổi', HttpStatus.CONFLICT);
     }
   }
+}
+
+type LegStop = { id: number; name: string; type: StopType; offsetMinutes: number; orderNo: number; city: string | null };
+interface Leg {
+  pickups: LegStop[];
+  dropoffs: LegStop[];
+  /** true: lên hoặc xuống ở điểm giữa đường (giá và chỗ trống tính theo chặng) */
+  partial: boolean;
+  fromCity: string;
+  toCity: string;
+}
+
+/** Thành phố của điểm dừng: điểm giữa đường ghi riêng, điểm đón/trả là thành phố đầu/cuối tuyến */
+const stopCity = (s: LegStop, r: { originCity: string; destinationCity: string }) =>
+  s.city ?? (s.type === StopType.PICKUP ? r.originCity : s.type === StopType.DROPOFF ? r.destinationCity : null);
+
+/** Chọn chặng phù hợp trên một tuyến: các điểm lên ở thành phố đi, các điểm xuống ở thành phố đến và sau điểm lên đầu tiên */
+function pickLeg(route: { originCity: string; destinationCity: string; stops: LegStop[] }, fromCities: string[], toCities: string[]): Leg | null {
+  const pickups = route.stops.filter((s) => s.type !== StopType.DROPOFF && fromCities.includes(stopCity(s, route) ?? ''));
+  if (!pickups.length) return null;
+  const dropoffs = route.stops.filter((s) => s.type !== StopType.PICKUP && s.orderNo > pickups[0].orderNo && toCities.includes(stopCity(s, route) ?? ''));
+  if (!dropoffs.length) return null;
+  // Chỉ giữ điểm lên trước điểm xuống cuối cùng
+  const ups = pickups.filter((s) => s.orderNo < dropoffs[dropoffs.length - 1].orderNo);
+  const partial = [...ups, ...dropoffs].some((s) => s.type === StopType.BOTH);
+  return { pickups: ups, dropoffs, partial, fromCity: stopCity(ups[0], route) ?? route.originCity, toCity: stopCity(dropoffs[0], route) ?? route.destinationCity };
 }

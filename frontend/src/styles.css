@@ -1149,3 +1149,6 @@ button.pay-method:focus-visible { outline: 2px solid var(--primary); outline-off
 .pl-pos { color: var(--primary); font-weight: 600; }
 .pl-neg { color: var(--danger); font-weight: 600; }
 .small { font-size: 12px; }
+/* Bán theo chặng */
+.seg-tag { display: inline-block; margin-top: 2px; font-size: 12px; color: var(--primary); background: #e7f5f0; border-radius: 6px; padding: 1px 6px; }
+.seg-hint { margin: 0 0 8px; }

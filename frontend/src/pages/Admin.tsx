@@ -295,12 +295,12 @@ export function RoutesPanel() {
         destinationCity: editing.destinationCity,
         distanceKm: editing.distanceKm ?? undefined,
         durationMinutes: editing.durationMinutes ?? undefined,
-        stops: editing.stops.map((st) => ({ type: st.type, name: st.name, address: st.address, offsetMinutes: st.offsetMinutes, lat: st.lat ?? undefined, lng: st.lng ?? undefined })),
+        stops: editing.stops.map((st) => ({ type: st.type, name: st.name, address: st.address, offsetMinutes: st.offsetMinutes, lat: st.lat ?? undefined, lng: st.lng ?? undefined, city: st.city ?? undefined })),
       });
     }
   }, [editing]);
 
-  const save = async (v: { originCity: string; destinationCity: string; distanceKm?: number; durationMinutes?: number; stops: { name: string; address: string; type: string; offsetMinutes?: number | null; lat?: number | null; lng?: number | null }[] }) => {
+  const save = async (v: { originCity: string; destinationCity: string; distanceKm?: number; durationMinutes?: number; stops: { name: string; address: string; type: string; offsetMinutes?: number | null; lat?: number | null; lng?: number | null; city?: string }[] }) => {
     // Bỏ ô trống, đánh lại số thứ tự theo thứ tự trên form
     const stops = v.stops.map((st, i) => ({
       name: st.name,
@@ -309,6 +309,8 @@ export function RoutesPanel() {
       orderNo: i + 1,
       offsetMinutes: st.offsetMinutes ?? 0,
       ...(st.lat != null && st.lng != null ? { lat: st.lat, lng: st.lng } : {}),
+      // Thành phố chỉ có nghĩa với điểm giữa đường (bán theo chặng)
+      ...(st.type === 'BOTH' && st.city?.trim() ? { city: st.city.trim() } : {}),
     }));
     const body = { originCity: v.originCity, destinationCity: v.destinationCity, distanceKm: v.distanceKm ?? undefined, durationMinutes: v.durationMinutes ?? undefined, stops };
     try {
@@ -353,7 +355,8 @@ export function RoutesPanel() {
             {r.stops.map((s) => (
               <li key={s.id}>
                 <Tag color={s.type === 'PICKUP' ? 'green' : s.type === 'DROPOFF' ? 'blue' : 'purple'}>{s.type === 'PICKUP' ? 'Đón' : s.type === 'DROPOFF' ? 'Trả' : 'Đón/Trả'}</Tag>
-                <b>{s.name}</b> <span className="muted">{s.address} · +{s.offsetMinutes} phút{s.lat != null ? ` · ${s.lat}, ${s.lng}` : ''}</span>
+                <b>{s.name}</b>
+                {s.type === 'BOTH' && s.city && <span> ({s.city})</span>} <span className="muted">{s.address} · +{s.offsetMinutes} phút{s.lat != null ? ` · ${s.lat}, ${s.lng}` : ''}</span>
               </li>
             ))}
           </ol>
@@ -405,7 +408,8 @@ export function RoutesPanel() {
                   <span />
                 </div>
                 {fields.map((f) => (
-                  <div key={f.key} className="stop-row">
+                  <div key={f.key}>
+                  <div className="stop-row">
                     <Form.Item name={[f.name, 'type']} rules={[{ required: true }]}>
                       <Select options={[{ value: 'PICKUP', label: 'Đón' }, { value: 'DROPOFF', label: 'Trả' }, { value: 'BOTH', label: 'Đón/Trả' }]} aria-label="Loại điểm" />
                     </Form.Item>
@@ -427,6 +431,17 @@ export function RoutesPanel() {
                     <button type="button" className="btn-ghost" onClick={() => remove(f.name)} aria-label="Xóa điểm" disabled={fields.length <= 2}>
                       ✕
                     </button>
+                  </div>
+                  {/* Điểm giữa đường (vừa đón vừa trả): cần thành phố để khách tìm và mua vé theo chặng */}
+                  <Form.Item noStyle shouldUpdate>
+                    {() =>
+                      form.getFieldValue(['stops', f.name, 'type']) === 'BOTH' && (
+                        <Form.Item name={[f.name, 'city']} className="stop-city" rules={[{ required: true, min: 2, message: 'Điểm giữa đường cần ghi thành phố' }]}>
+                          <Input placeholder="Thành phố của điểm giữa đường (VD: Bảo Lộc), để khách tìm và mua vé theo chặng" aria-label="Thành phố điểm giữa đường" />
+                        </Form.Item>
+                      )
+                    }
+                  </Form.Item>
                   </div>
                 ))}
                 <button type="button" className="btn-outline" onClick={() => addStop({ type: 'PICKUP' })}>

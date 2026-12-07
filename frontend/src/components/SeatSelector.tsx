@@ -32,10 +32,13 @@ interface Props {
   exactCount?: number;
   continueLabel?: string;
   onContinue?: (p: PickedSeats) => void;
+  /** Điểm đón/trả chọn sẵn (kết quả tìm theo chặng) */
+  initialPickup?: number;
+  initialDropoff?: number;
 }
 
 /** Sơ đồ ghế + chọn điểm đón/trả, mở ngay dưới thẻ chuyến (giống cách redBus làm) */
-export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCount, continueLabel, onContinue }: Props) {
+export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCount, continueLabel, onContinue, initialPickup, initialDropoff }: Props) {
   const { user, requireLogin } = useAuth();
   const nav = useNavigate();
   const [map, setMap] = useState<SeatMap | null>(null);
@@ -43,8 +46,11 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
   const [mine, setMine] = useState<number[]>([]);
   const mineRef = useRef<Set<number>>(new Set());
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
-  const [pickup, setPickup] = useState<number>();
-  const [dropoff, setDropoff] = useState<number>();
+  const [pickup, setPickup] = useState<number | undefined>(initialPickup);
+  const [dropoff, setDropoff] = useState<number | undefined>(initialDropoff);
+  // Chặng đang chọn, đọc được trong load() mà không phải tạo lại hàm mỗi lần đổi điểm
+  const leg = useRef<{ pickup?: number; dropoff?: number }>({ pickup: initialPickup, dropoff: initialDropoff });
+  const segmented = useRef(false);
   const [busy, setBusy] = useState<number | null>(null);
   const [live, setLive] = useState(false);
   const left = useCountdown(expiresAt);
@@ -52,7 +58,11 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
   const limit = exactCount ?? MAX_SEATS;
 
   const load = useCallback(async () => {
-    const [m, d] = await Promise.all([api<SeatMap>(`/trips/${tripId}/seats`), api<TripDetail>(`/trips/${tripId}`)]);
+    // Tuyến bán theo chặng: trạng thái và giá ghế tính cho chặng đang chọn
+    const { pickup: p, dropoff: q } = leg.current;
+    const query = p && q ? `?pickupStopId=${p}&dropoffStopId=${q}` : '';
+    const [m, d] = await Promise.all([api<SeatMap>(`/trips/${tripId}/seats${query}`), api<TripDetail>(`/trips/${tripId}`)]);
+    segmented.current = !!m.trip.segmented;
     const held = m.seats.filter((s) => s.status === 'HELD_BY_ME').map((s) => s.seatId);
     mineRef.current = new Set(held);
     setMine(held);
@@ -70,6 +80,22 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
     setDropoff((p) => p ?? [...stops].reverse().find((s) => s.type !== 'PICKUP')?.id);
     return m;
   }, [tripId]);
+
+  // Đổi điểm đón/trả trên tuyến bán theo chặng: tải lại sơ đồ cho chặng mới
+  useEffect(() => {
+    const changed = leg.current.pickup !== pickup || leg.current.dropoff !== dropoff;
+    leg.current = { pickup, dropoff };
+    if (changed && segmented.current && pickup && dropoff) load().catch(() => undefined);
+  }, [pickup, dropoff]);
+
+  // Điểm trả phải sau điểm đón (tuyến có điểm giữa đường)
+  useEffect(() => {
+    const stops = detail?.route.stops;
+    if (!stops || !pickup) return;
+    const from = stops.find((s) => s.id === pickup)?.orderNo ?? 0;
+    const cur = stops.find((s) => s.id === dropoff);
+    if (!cur || cur.orderNo <= from) setDropoff([...stops].reverse().find((s) => s.type !== 'PICKUP' && s.orderNo > from)?.id);
+  }, [pickup, detail]);
 
   // Ghế khách bấm lúc chưa đăng nhập: đăng nhập xong thì tự giữ ghế đó luôn
   const pendingSeat = useRef<number | null>(null);
@@ -101,6 +127,11 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
     });
     s.on('disconnect', () => setLive(false));
     s.on('seats:update', (e: { tripId: number; seatIds: number[]; status: 'HELD' | 'SOLD' | 'AVAILABLE' }) => {
+      // Bán theo chặng: ghế bán/trả ở chặng khác chưa chắc ảnh hưởng chặng mình xem, tải lại cho đúng
+      if (segmented.current && e.status !== 'HELD') {
+        load().catch(() => undefined);
+        return;
+      }
       setMap(
         (prev) =>
           prev && {
@@ -116,7 +147,7 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
     return () => {
       s.disconnect();
     };
-  }, [tripId]);
+  }, [tripId, load]);
 
   useEffect(() => {
     if (left === 0 && mine.length) {
@@ -144,7 +175,7 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
       setBusy(seat.seatId);
       mineRef.current.add(seat.seatId);
       try {
-        const r = await api<{ expiresInSeconds: number }>(`/trips/${tripId}/holds`, { method: 'POST', body: { seatIds: [seat.seatId] } });
+        const r = await api<{ expiresInSeconds: number }>(`/trips/${tripId}/holds`, { method: 'POST', body: { seatIds: [seat.seatId], pickupStopId: pickup, dropoffStopId: dropoff } });
         setMine((m) => [...m, seat.seatId]);
         setSeatStatus(seat.seatId, 'HELD_BY_ME');
         setExpiresAt(Date.now() + r.expiresInSeconds * 1000);
@@ -181,9 +212,14 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
   }
 
   const stops = detail.route.stops;
-  const pickups = stops.filter((s) => s.type !== 'DROPOFF');
+  const isSeg = !!map.trip.segmented;
+  const lastDrop = Math.max(...stops.filter((s) => s.type !== 'PICKUP').map((s) => s.orderNo));
+  const pickups = stops.filter((s) => s.type !== 'DROPOFF' && s.orderNo < lastDrop);
   const cutoff = detail.bookingCutoffMinutes ?? 0;
-  const dropoffs = stops.filter((s) => s.type !== 'PICKUP');
+  const fromNo = stops.find((s) => s.id === pickup)?.orderNo ?? 0;
+  const dropoffs = stops.filter((s) => s.type !== 'PICKUP' && s.orderNo > fromNo);
+  // Đang giữ ghế cho một chặng thì không đổi chặng (ghế đó có thể đã bán ở chặng khác)
+  const lockStops = isSeg && mine.length > 0;
   const selected = map.seats.filter((s) => mine.includes(s.seatId));
   const total = selected.reduce((sum, s) => sum + s.price, 0);
   const enough = exactCount ? selected.length === exactCount : selected.length > 0;
@@ -302,10 +338,16 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
             <ClockCircleOutlined /> Ghế được giữ cho bạn trong <b>{mmss(left)}</b>
           </div>
         )}
+        {isSeg && (
+          <p className="hint seg-hint">
+            Chuyến có điểm lên/xuống giữa đường: chọn điểm đón, điểm trả trước, sơ đồ ghế và giá hiện theo chặng đó.
+            {lockStops && ' Bỏ chọn ghế nếu muốn đổi điểm đón/trả.'}
+          </p>
+        )}
         <h4>
           <EnvironmentOutlined /> Điểm đón
         </h4>
-        <Radio.Group value={pickup} onChange={(e) => setPickup(e.target.value)} className="stop-list">
+        <Radio.Group value={pickup} onChange={(e) => setPickup(e.target.value)} className="stop-list" disabled={lockStops}>
           {pickups.map((s) => {
             const closed = new Date(addMinutes(departAt, s.offsetMinutes - cutoff)).getTime() <= Date.now();
             return (
@@ -319,7 +361,7 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
         <h4>
           <EnvironmentOutlined /> Điểm trả
         </h4>
-        <Radio.Group value={dropoff} onChange={(e) => setDropoff(e.target.value)} className="stop-list">
+        <Radio.Group value={dropoff} onChange={(e) => setDropoff(e.target.value)} className="stop-list" disabled={lockStops}>
           {dropoffs.map((s) => (
             <Radio key={s.id} value={s.id}>
               {stopLabel(s)}

@@ -116,7 +116,7 @@ async function main() {
   const b3 = await bus('51B-000.03', 'Giường nằm 36 chỗ', sleeper.id, SLEEPER_AMENITIES, 'sleeper');
   const b4 = await bus('29B-000.04', 'Limousine 9 chỗ', limo.id, LIMO_AMENITIES, 'limo');
 
-  type S = { name: string; address: string; type: StopType; orderNo: number; offsetMinutes: number; lat: number; lng: number };
+  type S = { name: string; address: string; type: StopType; orderNo: number; offsetMinutes: number; lat: number; lng: number; city?: string };
   const route = (origin: string, dest: string, minutes: number, km: number, stops: S[]) =>
     prisma.route.create({
       data: { operatorId: operator.id, originCity: origin, destinationCity: dest, durationMinutes: minutes, distanceKm: km, stops: { create: stops } },
@@ -127,7 +127,9 @@ async function main() {
   const dalat = await route('TP. Hồ Chí Minh', 'Đà Lạt', 420, 300, [
     { name: 'Văn phòng Quận 1', address: 'Quận 1, TP. Hồ Chí Minh', type: P, orderNo: 1, offsetMinutes: 0, lat: 10.7769, lng: 106.7009 },
     { name: 'Điểm đón Thủ Đức', address: 'TP. Thủ Đức, TP. Hồ Chí Minh', type: P, orderNo: 2, offsetMinutes: 40, lat: 10.8494, lng: 106.7537 },
-    { name: 'Văn phòng trung tâm Đà Lạt', address: 'Phường 1, Đà Lạt', type: D, orderNo: 3, offsetMinutes: 420, lat: 11.9404, lng: 108.4583 },
+    // Điểm giữa đường: khách lên/xuống được, bán vé theo chặng (TP. Hồ Chí Minh → Bảo Lộc, Bảo Lộc → Đà Lạt)
+    { name: 'Trạm dừng Bảo Lộc', address: 'TP. Bảo Lộc, Lâm Đồng', type: StopType.BOTH, orderNo: 3, offsetMinutes: 200, lat: 11.548, lng: 107.8077, city: 'Bảo Lộc' },
+    { name: 'Văn phòng trung tâm Đà Lạt', address: 'Phường 1, Đà Lạt', type: D, orderNo: 4, offsetMinutes: 420, lat: 11.9404, lng: 108.4583 },
   ]);
   const cantho = await route('TP. Hồ Chí Minh', 'Cần Thơ', 210, 170, [
     { name: 'Văn phòng Quận 5', address: 'Quận 5, TP. Hồ Chí Minh', type: P, orderNo: 1, offsetMinutes: 0, lat: 10.754, lng: 106.6634 },

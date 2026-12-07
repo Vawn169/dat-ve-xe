@@ -31,6 +31,8 @@ export class StopDto {
   @IsOmittable() @IsInt() @Max(INT4_MAX) @Min(0) offsetMinutes?: number;
   @IsOptional() @IsLatitude() lat?: number;
   @IsOptional() @IsLongitude() lng?: number;
+  /** Bắt buộc với điểm giữa đường (BOTH): thành phố để khách tìm chuyến theo chặng */
+  @IsOptional() @IsString() @Length(2, 100) city?: string;
 }
 
 export class CreateRouteDto {

@@ -21,6 +21,9 @@ import { SeatSelector } from '../components/SeatSelector';
 import { addDays, addMinutes, dayShift, duration, fmtDate, fmtTime, fmtYmd, hourVN, mapsLink, money, vnToday } from '../format';
 import type { ReviewList, TripDetail, TripSummary } from '../types';
 
+/** Giá hiển thị: chuyến đi chặng dùng giá chặng */
+const priceOf = (t: TripSummary) => t.segment?.fare ?? t.basePrice;
+
 /** Ảnh nền thành phố đến ở đầu trang kết quả (ảnh trong public/du-lich, nguồn ghi trong nguon-anh.json) */
 type CityPhoto = { img: string; tagline: string; credit?: { author: string; license: string; source: string } };
 const CITY_PHOTO: Record<string, CityPhoto> = {
@@ -284,13 +287,13 @@ export function SearchResults() {
     setDayMin({});
     for (const d of days)
       api<TripSummary[]>(`/trips?${new URLSearchParams({ from, to, date: d })}`)
-        .then((ts) => setDayMin((o) => ({ ...o, [d]: ts.length ? Math.min(...ts.map((t) => t.basePrice)) : null })))
+        .then((ts) => setDayMin((o) => ({ ...o, [d]: ts.length ? Math.min(...ts.map(priceOf)) : null })))
         .catch(() => undefined);
   }, [from, to, days.join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const all = trips ?? [];
   const facets = useMemo(() => {
-    const ps = all.map((t) => t.basePrice);
+    const ps = all.map(priceOf);
     const opNames = new Map(all.map((t) => [String(t.operatorId), { name: t.operatorName, logo: t.operatorLogo }]));
     return {
       slot: countBy(all, (t) => TIME_SLOTS.filter((s) => inSlot(t.departAt, s.value)).map((s) => s.value)),
@@ -318,12 +321,12 @@ export function SearchResults() {
         (!picks.length || t.pickups.some((s) => picks.includes(s.name))) &&
         (!drops.length || t.dropoffs.some((s) => drops.includes(s.name))) &&
         (!amen.length || amen.every((a) => t.amenities.includes(a))) &&
-        (!price || (t.basePrice >= price[0] && t.basePrice <= price[1])) &&
+        (!price || (priceOf(t) >= price[0] && priceOf(t) <= price[1])) &&
         (!minRating || (t.rating ?? 0) >= minRating),
     );
     const by: Record<Sort, (a: TripSummary, b: TripSummary) => number> = {
       time: (a, b) => a.departAt.localeCompare(b.departAt),
-      price: (a, b) => a.basePrice - b.basePrice,
+      price: (a, b) => priceOf(a) - priceOf(b),
       seats: (a, b) => b.availableSeats - a.availableSeats,
       rating: (a, b) => (b.rating ?? 0) - (a.rating ?? 0),
     };
@@ -563,6 +566,9 @@ export function SearchResults() {
           {shown.map((t) => {
             const pick = t.pickups[0];
             const drop = t.dropoffs[t.dropoffs.length - 1];
+            // Đi chặng: giờ lên/xuống tại điểm giữa đường chứ không phải giờ xuất bến/tới bến cuối
+            const dep = t.segment?.departAt ?? t.departAt;
+            const arr = t.segment?.arriveAt ?? t.arriveAt;
             const infoTab = info?.id === t.id ? info.tab : null;
             const openTab = (tab: InfoTab) => setInfo(infoTab === tab ? null : { id: t.id, tab });
             return (
@@ -585,7 +591,7 @@ export function SearchResults() {
                   </div>
                   <div className="trip-time">
                     <div>
-                      <b>{fmtTime(t.departAt)}</b>
+                      <b>{fmtTime(dep)}</b>
                       <span>{pick?.name ?? t.originCity}</span>
                       {pick && pick.open === false && (() => {
                         const next = t.pickups.find((p) => p.open !== false);
@@ -593,24 +599,27 @@ export function SearchResults() {
                       })()}
                     </div>
                     <div className="trip-dur">
-                      <span>{duration(t.departAt, t.arriveAt)}</span>
+                      <span>{duration(dep, arr)}</span>
                       <i className="trip-line">
                         <CarOutlined />
                       </i>
                     </div>
                     <div className="to">
                       <b>
-                        {fmtTime(t.arriveAt)}
-                        {dayShift(t.departAt, t.arriveAt) > 0 && (
-                          <sup className="plus-day" title={`Đến ngày ${fmtDate(t.arriveAt)}`}>+{dayShift(t.departAt, t.arriveAt)} ngày</sup>
-                        )}
+                        {fmtTime(arr)}
+                        {dayShift(dep, arr) > 0 && <sup className="plus-day" title={`Đến ngày ${fmtDate(arr)}`}>+{dayShift(dep, arr)} ngày</sup>}
                       </b>
                       <span>{drop?.name ?? t.destinationCity}</span>
                     </div>
                   </div>
                   <div className="trip-price">
                     <span className="from">Giá từ</span>
-                    <b>{money(t.basePrice)}</b>
+                    <b>{money(priceOf(t))}</b>
+                    {t.segment && (
+                      <span className="seg-tag" title={`Xe chạy tuyến ${t.originCity} → ${t.destinationCity}, bạn đi chặng ${t.segment.fromCity} → ${t.segment.toCity}`}>
+                        Chặng {t.segment.fromCity} → {t.segment.toCity}
+                      </span>
+                    )}
                     <span className={`seats-left ${t.availableSeats <= 5 ? 'low' : ''}`}>
                       Còn {t.availableSeats}/{t.totalSeats} chỗ
                     </span>
@@ -648,7 +657,9 @@ export function SearchResults() {
                   </div>
                 </div>
                 {infoTab && <TripInfo tripId={t.id} tab={infoTab} onTab={(tab) => setInfo({ id: t.id, tab })} />}
-                {openId === t.id && <SeatSelector tripId={t.id} busType={t.busType} departAt={t.departAt} />}
+                {openId === t.id && (
+                  <SeatSelector tripId={t.id} busType={t.busType} departAt={t.departAt} initialPickup={t.segment ? pick?.id : undefined} initialDropoff={t.segment ? drop?.id : undefined} />
+                )}
               </article>
             );
           })}

@@ -17,6 +17,8 @@ export interface Stop {
   address: string;
   type: 'PICKUP' | 'DROPOFF' | 'BOTH';
   orderNo: number;
+  /** Thành phố của điểm giữa đường (BOTH) */
+  city?: string | null;
   offsetMinutes: number;
   lat: number | null;
   lng: number | null;
@@ -55,6 +57,8 @@ export interface TripSummary {
   availableSeats: number;
   rating: number | null;
   ratingCount: number;
+  /** Khách đi một chặng (lên/xuống ở điểm giữa đường): giờ lên/xuống và giá của chặng */
+  segment?: { fromCity: string; toCity: string; departAt: string; arriveAt: string; fare: number } | null;
 }
 
 export interface TripStopBrief {
@@ -96,7 +100,8 @@ export interface Seat {
 }
 
 export interface SeatMap {
-  trip: { id: number; departAt: string; basePrice: number; busType: string; originCity: string; destinationCity: string; status: string };
+  /** segmented: tuyến có điểm lên/xuống giữa đường (bán theo chặng); fare: giá chặng đang xem, chưa cộng phụ thu ghế */
+  trip: { id: number; departAt: string; basePrice: number; busType: string; originCity: string; destinationCity: string; status: string; segmented?: boolean; fare?: number };
   layout: { floors: number; rows: number; cols: number };
   holdTtlSeconds: number;
   seats: Seat[];

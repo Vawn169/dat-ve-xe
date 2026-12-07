@@ -538,6 +538,23 @@ const pickFirstOption = async (page, selectId) => {
       await shot(m, '33_dt_quan_tri.png');
     });
 
+    await step('Bán vé theo chặng', async () => {
+      const g = await newPage(browser);
+      const date = new URL(searchUrl).searchParams.get('date');
+      await g.goto(`${BASE}/tim-chuyen?from=${encodeURIComponent('TP. Hồ Chí Minh')}&to=${encodeURIComponent('Bảo Lộc')}&date=${date}`, { waitUntil: 'networkidle0' });
+      await g.waitForSelector('.trip-card', { timeout: 10000 });
+      const card = await text(g, '.trip-card');
+      // 300.000đ × 200/420 phút = 142.857đ, làm tròn lên 143.000đ
+      check('Tìm TP.HCM → Bảo Lộc: ra chuyến Đà Lạt, giá chặng 143.000đ', card.includes('Chặng') && card.includes('Bảo Lộc') && card.includes('143.000'), card.slice(0, 160));
+      await (await g.$('.trip-card .trip-btns .btn-primary')).click();
+      await g.waitForSelector('.seat', { timeout: 10000 });
+      await sleep(1200); // sơ đồ tải lại theo chặng
+      const panel = await text(g, '.seat-panel');
+      const sub = await g.$$eval('.seat.AVAILABLE .seat-sub', (els) => els.map((e) => e.textContent));
+      check('Sơ đồ ghế theo chặng: có hướng dẫn chọn chặng, giá ghế theo chặng', panel.includes('giữa đường') && sub.some((t) => t.includes('143k')), sub.slice(0, 3).join(','));
+      await shot(g, '39_ban_theo_chang.png', false);
+    });
+
     await step('Xóa tài khoản', async () => {
       const d = await newPage(browser);
       await d.goto(BASE + '/', { waitUntil: 'networkidle0' });

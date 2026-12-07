@@ -16,7 +16,8 @@ export function useCities() {
     if (citiesCache) return;
     api<RouteInfo[]>('/routes')
       .then((rs) => {
-        citiesCache = [...new Set(rs.flatMap((r) => [r.originCity, r.destinationCity]))].sort();
+        // Thêm thành phố của điểm giữa đường (bán vé theo chặng)
+        citiesCache = [...new Set(rs.flatMap((r) => [r.originCity, r.destinationCity, ...r.stops.filter((s) => s.type === 'BOTH' && s.city).map((s) => s.city as string)]))].sort();
         setCities(citiesCache);
       })
       .catch(() => undefined);

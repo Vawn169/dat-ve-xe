@@ -173,6 +173,8 @@ model Stop {
   orderNo         Int       @map("order_no")
   // số phút so với giờ xuất bến (điểm đón sau 30 phút → 30)
   offsetMinutes   Int       @default(0) @map("offset_minutes")
+  /// Thành phố của điểm dừng giữa đường (BOTH), để tìm chuyến theo chặng. Điểm đón/trả bỏ trống = thành phố đầu/cuối tuyến.
+  city            String?
   lat             Float?
   lng             Float?
   route           Route     @relation(fields: [routeId], references: [id], onDelete: Cascade)

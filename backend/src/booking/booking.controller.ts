@@ -17,6 +17,7 @@ import {
   ListBookingsQuery,
   LookupBookingDto,
   ReviewDto,
+  SeatMapQuery,
 } from './dto/booking.dto';
 
 @ApiTags('Sơ đồ ghế & giữ ghế')
@@ -28,14 +29,14 @@ export class SeatsController {
   /** Sơ đồ ghế kèm trạng thái: AVAILABLE, HELD, HELD_BY_ME, SOLD, BLOCKED; giá từng ghế, ghế dành cho nữ */
   @Public()
   @Get('seats')
-  seatMap(@Param('tripId', ParseIdPipe) tripId: number, @CurrentUser() user?: AuthUser) {
-    return this.booking.seatMap(tripId, user?.id);
+  seatMap(@Param('tripId', ParseIdPipe) tripId: number, @Query() q: SeatMapQuery, @CurrentUser() user?: AuthUser) {
+    return this.booking.seatMap(tripId, user?.id, q.pickupStopId, q.dropoffStopId);
   }
 
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Post('holds')
   hold(@Param('tripId', ParseIdPipe) tripId: number, @Body() dto: HoldSeatsDto, @CurrentUser() user: AuthUser) {
-    return this.booking.holdSeats(tripId, dto.seatIds, user.id);
+    return this.booking.holdSeats(tripId, dto.seatIds, user.id, dto.pickupStopId, dto.dropoffStopId);
   }
 
   @Delete('holds')

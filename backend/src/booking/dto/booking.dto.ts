@@ -31,6 +31,15 @@ export class HoldSeatsDto {
   @ArrayUnique()
   @IsInt({ each: true }) @Max(INT4_MAX, { each: true })
   seatIds: number[];
+  /** Tuyến bán theo chặng: chặng khách định đi, để ghế đã bán chặng khác vẫn giữ được. Bỏ trống = cả tuyến. */
+  @IsOptional() @IsInt() @Max(INT4_MAX) pickupStopId?: number;
+  @IsOptional() @IsInt() @Max(INT4_MAX) dropoffStopId?: number;
+}
+
+/** Xem sơ đồ ghế cho một chặng (tuyến có điểm lên/xuống giữa đường) */
+export class SeatMapQuery {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(INT4_MAX) pickupStopId?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(INT4_MAX) dropoffStopId?: number;
 }
 
 export class PassengerDto {
