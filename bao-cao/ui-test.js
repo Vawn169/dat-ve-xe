@@ -94,6 +94,8 @@ const pickFirstOption = async (page, selectId) => {
       // Đăng nhập xong thì ghế vừa bấm được giữ luôn, chỉ cần chọn thêm 1 ghế nữa
       await p1.waitForSelector('.seat.HELD_BY_ME', { timeout: 5000 });
       check('F09 Đăng nhập xong tự giữ ghế vừa bấm', (await p1.$$('.seat.HELD_BY_ME')).length === 1);
+      // Chờ hộp đăng nhập đóng hẳn: lớp phủ còn đang mờ dần sẽ chặn cú bấm tiếp theo
+      await p1.waitForFunction(() => ![...document.querySelectorAll('.ant-modal-wrap')].some((w) => getComputedStyle(w).display !== 'none'), { timeout: 5000 });
       const seats = await p1.$$('.seat.AVAILABLE:not(.female)');
       await seats[0].click();
       await p1.waitForFunction(() => document.querySelectorAll('.seat.HELD_BY_ME').length === 2, { timeout: 5000 });
@@ -270,6 +272,12 @@ const pickFirstOption = async (page, selectId) => {
       await s.goto(`${BASE}/quan-tri?muc=ban-ve-quay`, { waitUntil: 'networkidle0' });
       await s.waitForSelector('#counter-trip', { timeout: 8000 });
       await sleep(800);
+      // Bán vé ngày mai: chuyến hôm nay có thể đã qua giờ chốt đón khách tùy lúc chạy test
+      const mai = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(Date.now() + 864e5));
+      await s.click('#counter-date', { clickCount: 3 });
+      await s.keyboard.type(mai);
+      await s.keyboard.press('Enter');
+      await sleep(1200);
       await pickFirstOption(s, 'counter-trip');
       await s.waitForSelector('.seat.AVAILABLE', { timeout: 8000 });
       await sleep(800);

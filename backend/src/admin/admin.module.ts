@@ -244,7 +244,7 @@ export class AdminService {
         orderBy: { departAt: 'asc' },
       }),
       this.prisma.booking.findMany({
-        select: { code: true, status: true, channel: true, totalAmount: true, contactName: true, createdAt: true, trip: { select: { route: { select: { originCity: true, destinationCity: true } } } } },
+        select: { code: true, status: true, channel: true, source: true, totalAmount: true, contactName: true, createdAt: true, trip: { select: { route: { select: { originCity: true, destinationCity: true } } } } },
         orderBy: { createdAt: 'desc' },
         take: 6,
       }),
@@ -347,7 +347,8 @@ export class AdminService {
       groupBy("r.origin_city || ' → ' || r.destination_city"),
       groupBy('o.name'),
       groupBy("COALESCE(p.provider, 'khac')"),
-      groupBy('b.channel::text'),
+      // Kênh bán: tại quầy, hoặc online chia theo nguồn website / ứng dụng
+      groupBy("CASE WHEN b.channel = 'COUNTER' THEN 'COUNTER' ELSE COALESCE(b.source::text, 'WEB') END"),
       this.prisma.trip.findMany({
         where: { departAt: { gte: from, lt: to } },
         include: { route: true, bus: true, tripSeats: { select: { status: true } } },
@@ -418,7 +419,7 @@ export class AdminService {
       [
         ['Theo nhà xe', 'Nhà xe', s.byOperator, {}],
         ['Theo phương thức', 'Phương thức thanh toán', s.byProvider, { mock: 'Cổng giả lập', vnpay: 'VNPay', cash: 'Tiền mặt', khac: 'Khác' }],
-        ['Theo kênh bán', 'Kênh bán', s.byChannel, { ONLINE: 'Online', COUNTER: 'Tại quầy' }],
+        ['Theo kênh bán', 'Kênh bán', s.byChannel, { WEB: 'Website', APP: 'Ứng dụng', COUNTER: 'Tại quầy' }],
       ] as [string, string, typeof s.byOperator, Record<string, string>][]
     ).map(([title, header, rows, label]) => {
       const ws = wb.addWorksheet(title);

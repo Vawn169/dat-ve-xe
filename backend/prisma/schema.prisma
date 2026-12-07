@@ -56,6 +56,12 @@ enum BookingChannel {
   COUNTER
 }
 
+/// Đơn online đặt từ website hay ứng dụng điện thoại (app gửi header X-Client: app). Đơn bán tại quầy để trống.
+enum BookingSource {
+  WEB
+  APP
+}
+
 enum PaymentStatus {
   PENDING
   SUCCESS
@@ -266,6 +272,7 @@ model Booking {
   userId            Int?           @map("user_id")
   soldById          Int?           @map("sold_by_id") // nhân viên bán tại quầy
   channel           BookingChannel @default(ONLINE)
+  source            BookingSource?
   tripId            Int            @map("trip_id")
   pickupStopId      Int            @map("pickup_stop_id")
   dropoffStopId     Int            @map("dropoff_stop_id")

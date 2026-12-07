@@ -1,4 +1,4 @@
-import { BookingChannel, BookingStatus, Gender } from '@prisma/client';
+import { BookingChannel, BookingSource, BookingStatus, Gender } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -96,6 +96,8 @@ export class ListBookingsQuery {
   /** Tìm theo mã vé, số điện thoại, tên */
   @IsOptional() @IsString() q?: string;
   @IsOptional() @IsEnum(BookingChannel) channel?: BookingChannel;
+  /** Nguồn đơn online: WEB (website) hoặc APP (ứng dụng) */
+  @IsOptional() @IsEnum(BookingSource) source?: BookingSource;
   /** Ngày đặt từ / đến, theo giờ Việt Nam (YYYY-MM-DD) */
   @IsOptional() @IsYmd() from?: string;
   @IsOptional() @IsYmd() to?: string;

@@ -1,8 +1,8 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Post, Query, Res } from '@nestjs/common';
 import { ParseIdPipe } from '../common/validation';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { Role } from '@prisma/client';
+import { BookingSource, Role } from '@prisma/client';
 import type { Response } from 'express';
 import { AuthUser, CurrentUser, Public, Roles } from '../common/decorators/auth.decorators';
 import { BookingService } from './booking.service';
@@ -66,9 +66,10 @@ export class SeatsController {
 export class BookingController {
   constructor(private readonly booking: BookingService) {}
 
+  /** Ứng dụng điện thoại gửi kèm header X-Client: app để đơn được ghi nguồn APP; không gửi thì là WEB */
   @Post()
-  create(@Body() dto: CreateBookingDto, @CurrentUser() user: AuthUser) {
-    return this.booking.createBooking(user.id, dto);
+  create(@Body() dto: CreateBookingDto, @CurrentUser() user: AuthUser, @Headers('x-client') client?: string) {
+    return this.booking.createBooking(user.id, dto, client?.trim().toLowerCase() === 'app' ? BookingSource.APP : BookingSource.WEB);
   }
 
   /** "Vé của tôi" */

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { BarChart, Delta, HBars, Kpi, shortMoney } from '../components/charts';
-import { STATUS, addDays, fmtDateTime, money } from '../format';
+import { STATUS, addDays, channelLabel, fmtDateTime, money } from '../format';
 import type { BookingStatus } from '../types';
 import { errMsg } from './Admin';
 
@@ -24,7 +24,7 @@ interface Overview {
   topRoutes: { route: string; revenue: number; bookings: number }[];
   upcomingCount: number;
   upcoming: { id: number; departAt: string; route: string; operatorName: string; plateNumber: string; sold: number; total: number; occupancy: number }[];
-  recent: { code: string; status: BookingStatus; channel: 'ONLINE' | 'COUNTER'; totalAmount: number; contactName: string; createdAt: string; route: string }[];
+  recent: { code: string; status: BookingStatus; channel: 'ONLINE' | 'COUNTER'; source: 'WEB' | 'APP' | null; totalAmount: number; contactName: string; createdAt: string; route: string }[];
 }
 
 /** Tổng quan: số liệu hôm nay, việc cần xử lý, chuyến sắp chạy, đơn mới */
@@ -184,7 +184,7 @@ export function OverviewPanel() {
             { title: 'Mã vé', dataIndex: 'code', render: (v: string) => <Link to={`?muc=ve&q=${v}`}>{v}</Link> },
             { title: 'Khách', dataIndex: 'contactName' },
             { title: 'Tuyến', dataIndex: 'route' },
-            { title: 'Kênh', dataIndex: 'channel', render: (v) => (v === 'COUNTER' ? 'Tại quầy' : 'Online') },
+            { title: 'Kênh', dataIndex: 'channel', render: (_v, r) => channelLabel(r) },
             { title: 'Đặt lúc', dataIndex: 'createdAt', render: fmtDateTime },
             { title: 'Tiền', dataIndex: 'totalAmount', render: money, align: 'right' },
             { title: 'Trạng thái', dataIndex: 'status', render: (v: BookingStatus) => <Tag color={STATUS[v].color}>{STATUS[v].label}</Tag> },

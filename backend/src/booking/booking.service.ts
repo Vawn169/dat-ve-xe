@@ -2,7 +2,7 @@ import { BOOKING_CUTOFF_MINUTES, pickupDeadline, tripDeadline } from '../common/
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { BookingChannel, BookingStatus, Gender, PaymentStatus, Prisma, Role, StopType, TripSeatStatus, TripStatus } from '@prisma/client';
+import { BookingChannel, BookingSource, BookingStatus, Gender, PaymentStatus, Prisma, Role, StopType, TripSeatStatus, TripStatus } from '@prisma/client';
 import { AuthUser } from '../common/decorators/auth.decorators';
 import { AppException, ErrorCode, notFound } from '../common/errors';
 import { escapeHtml } from '../common/html';
@@ -36,6 +36,8 @@ interface CreateOpts {
   /** Chủ đơn (null khi bán tại quầy) */
   ownerId: number | null;
   channel: BookingChannel;
+  /** Đơn online: đặt từ website hay ứng dụng */
+  source?: BookingSource;
   soldById?: number;
 }
 
@@ -137,9 +139,9 @@ export class BookingService {
   // ---------------- Đặt vé ----------------
 
   /** Khách đặt online (F07 + F10 + F12) */
-  async createBooking(userId: number, dto: CreateBookingDto) {
+  async createBooking(userId: number, dto: CreateBookingDto, source: BookingSource = BookingSource.WEB) {
     const passengers: PassengerDto[] = dto.passengers ?? (dto.passengerNames ?? []).map((name) => ({ name }));
-    return this.createInternal({ ...dto, passengers }, { actorId: userId, ownerId: userId, channel: BookingChannel.ONLINE });
+    return this.createInternal({ ...dto, passengers }, { actorId: userId, ownerId: userId, channel: BookingChannel.ONLINE, source });
   }
 
   /** Nhân viên bán tại quầy, thu tiền mặt (F23): tạo đơn rồi xác nhận đã thanh toán ngay */
@@ -222,6 +224,7 @@ export class BookingService {
               userId: opts.ownerId,
               soldById: opts.soldById,
               channel: opts.channel,
+              source: opts.source ?? null,
               tripId: dto.tripId,
               pickupStopId: dto.pickupStopId,
               dropoffStopId: dto.dropoffStopId,
@@ -560,6 +563,7 @@ export class BookingService {
         gender: i.gender,
         phone: i.booking.contactPhone,
         channel: i.booking.channel,
+        source: i.booking.source,
         pickup: i.booking.pickupStop.name,
         dropoff: i.booking.dropoffStop.name,
         checkedInAt: i.checkedInAt,
@@ -584,6 +588,7 @@ export class BookingService {
     return {
       tripId: q.tripId,
       channel: q.channel,
+      source: q.source,
       createdAt: {
         gte: q.from ? new Date(`${q.from}T00:00:00+07:00`) : undefined,
         lt: q.to ? new Date(new Date(`${q.to}T00:00:00+07:00`).getTime() + 86_400_000) : undefined,
@@ -829,6 +834,7 @@ export class BookingService {
       code: b.code,
       status: expired ? BookingStatus.EXPIRED : b.status,
       channel: b.channel,
+      source: b.source,
       subtotal: b.totalAmount + b.discountAmount,
       discountAmount: b.discountAmount,
       couponCode: b.coupon?.code ?? null,

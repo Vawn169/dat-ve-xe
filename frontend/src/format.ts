@@ -77,3 +77,7 @@ export const vnYmd = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZon
 /** Số ngày chênh giữa 2 thời điểm theo lịch Việt Nam (chuyến qua đêm đến ngày hôm sau = 1) */
 export const dayShift = (fromIso: string, toIso: string) =>
   Math.round((Date.parse(`${vnYmd(toIso)}T00:00:00Z`) - Date.parse(`${vnYmd(fromIso)}T00:00:00Z`)) / 86_400_000);
+
+/** Kênh bán của đơn: tại quầy, hoặc online đặt từ website / ứng dụng (đơn online cũ chưa ghi nguồn coi là website) */
+export const channelLabel = (b: { channel: string; source?: string | null }) =>
+  b.channel === 'COUNTER' ? 'Tại quầy' : b.source === 'APP' ? 'Ứng dụng' : 'Website';

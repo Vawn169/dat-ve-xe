@@ -30,10 +30,10 @@ export async function stop() {
   await db.$disconnect();
 }
 
-export async function call(method: string, path: string, body?: unknown, token?: string) {
+export async function call(method: string, path: string, body?: unknown, token?: string, headers: Record<string, string> = {}) {
   const r = await fetch(base + path, {
     method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const json = (await r.json().catch(() => null)) as any;
@@ -84,7 +84,7 @@ export async function newUser(role: Role = 'CUSTOMER', extra: Record<string, unk
   return { id: user.id, email, token: (await call('POST', '/auth/login', { email, password: PASSWORD })).data?.accessToken as string };
 }
 
-export async function book(token: string, extra: Record<string, unknown> = {}) {
+export async function book(token: string, extra: Record<string, unknown> = {}, headers: Record<string, string> = {}) {
   const seatId = seatIds.pop()!;
   const h = await call('POST', `/trips/${trip.id}/holds`, { seatIds: [seatId] }, token);
   if (h.status >= 400) throw new Error(`Không giữ được ghế: ${h.code}`);
@@ -93,6 +93,7 @@ export async function book(token: string, extra: Record<string, unknown> = {}) {
     '/bookings',
     { tripId: trip.id, seatIds: [seatId], pickupStopId: trip.pickup, dropoffStopId: trip.dropoff, contactName: 'Khách Thử', contactPhone: '0911000001', contactEmail: `${uid()}@example.com`, ...extra },
     token,
+    headers,
   );
 }
 

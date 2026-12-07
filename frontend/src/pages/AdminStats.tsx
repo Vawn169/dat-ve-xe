@@ -37,7 +37,7 @@ interface Stats extends Totals {
   tripRows: { id: number; departAt: string; route: string; busType: string; status: string; sold: number; total: number; occupancy: number }[];
 }
 
-const CHANNEL: Record<string, string> = { ONLINE: 'Online', COUNTER: 'Tại quầy' };
+const CHANNEL: Record<string, string> = { WEB: 'Website', APP: 'Ứng dụng', COUNTER: 'Tại quầy' };
 const dmy = (ymd: string) => ymd.split('-').reverse().join('/');
 
 /** F30: thống kê theo ngày khởi hành */

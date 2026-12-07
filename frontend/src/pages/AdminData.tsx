@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { GENDER, PAYMENT_STATUS, PROVIDER, STATUS, fmtDateTime, fmtDay, money } from '../format';
+import { GENDER, PAYMENT_STATUS, PROVIDER, STATUS, channelLabel, fmtDateTime, fmtDay, money } from '../format';
 import { message } from '../notify';
 import type { Booking, BookingStatus, Role } from '../types';
 import { errMsg } from './Admin';
@@ -131,7 +131,7 @@ function BookingDetail({ b, onChanged }: { b: Booking; onChanged: () => void }) 
       <div className="dp-head">
         <b>{b.code}</b>
         <Tag color={STATUS[b.status].color}>{STATUS[b.status].label}</Tag>
-        <Tag>{b.channel === 'COUNTER' ? 'Tại quầy' : 'Online'}</Tag>
+        <Tag>{channelLabel(b)}</Tag>
         {b.changedFromTripId && <Tag color="blue">Đã đổi chuyến</Tag>}
       </div>
       <h4>Chuyến</h4>
@@ -246,7 +246,11 @@ export function BookingsPanel() {
   useEffect(() => {
     let live = true; // đổi bộ lọc liên tục: chỉ nhận kết quả mới nhất
     setRows(null);
-    const p = new URLSearchParams(Object.entries(f).filter(([, v]) => v));
+    // Ô "kênh" gộp kênh bán và nguồn đơn: WEB/APP là đơn online theo nguồn, COUNTER là tại quầy
+    const { channel, ...rest } = f;
+    const p = new URLSearchParams(Object.entries(rest).filter(([, v]) => v));
+    if (channel === 'COUNTER') p.set('channel', 'COUNTER');
+    else if (channel) p.set('source', channel);
     Promise.all([api<Booking[]>(`/bookings?${p}`), api<typeof sum>(`/bookings/summary?${p}`)])
       .then(([list, s]) => {
         if (!live) return;
@@ -299,7 +303,8 @@ export function BookingsPanel() {
           style={{ minWidth: 130 }}
           options={[
             { value: '', label: 'Mọi kênh' },
-            { value: 'ONLINE', label: 'Online' },
+            { value: 'WEB', label: 'Website' },
+            { value: 'APP', label: 'Ứng dụng' },
             { value: 'COUNTER', label: 'Tại quầy' },
           ]}
         />

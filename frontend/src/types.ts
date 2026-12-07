@@ -108,6 +108,8 @@ export interface Booking {
   code: string;
   status: BookingStatus;
   channel: 'ONLINE' | 'COUNTER';
+  /** Đơn online: WEB (website) hoặc APP (ứng dụng điện thoại); đơn tại quầy là null */
+  source?: 'WEB' | 'APP' | null;
   subtotal: number;
   discountAmount: number;
   couponCode: string | null;

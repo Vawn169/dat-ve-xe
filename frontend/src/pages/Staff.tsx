@@ -6,7 +6,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ApiError, api, download } from '../api';
 import { SeatSelector } from '../components/SeatSelector';
 import { TicketCard, TicketQr } from '../components/TicketCard';
-import { GENDER, fmtDateTime, fmtTime, money, vnToday } from '../format';
+import { GENDER, channelLabel, fmtDateTime, fmtTime, money, vnToday } from '../format';
 import { message } from '../notify';
 import type { Booking, PickedSeats } from '../types';
 
@@ -29,7 +29,7 @@ interface Manifest {
   trip: { id: number; departAt: string; originCity: string; destinationCity: string; busType: string; plateNumber: string };
   total: number;
   checkedIn: number;
-  passengers: { itemId: number; code: string; seat: string; name: string | null; gender: string | null; phone: string; channel: string; pickup: string; dropoff: string; checkedInAt: string | null }[];
+  passengers: { itemId: number; code: string; seat: string; name: string | null; gender: string | null; phone: string; channel: string; source: string | null; pickup: string; dropoff: string; checkedInAt: string | null }[];
 }
 
 const errMsg = (e: unknown, d: string) => (e instanceof ApiError ? e.message : d);
@@ -389,7 +389,7 @@ export function CheckIn() {
               { title: 'SĐT', dataIndex: 'phone' },
               { title: 'Mã vé', dataIndex: 'code' },
               { title: 'Điểm đón', dataIndex: 'pickup' },
-              { title: 'Kênh', dataIndex: 'channel', render: (v) => (v === 'COUNTER' ? 'Tại quầy' : 'Online') },
+              { title: 'Kênh', dataIndex: 'channel', render: (_v, r) => channelLabel(r) },
               {
                 title: 'Lên xe',
                 dataIndex: 'checkedInAt',

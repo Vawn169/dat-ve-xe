@@ -59,7 +59,7 @@ describe('Thống kê', () => {
     expect(s).toMatchObject({ revenue: 180_000, discount: 20_000, bookings: 2, tickets: 2, cancelled: 1, refunded: 90_000, cancelRate: 33.3, occupancy: 2.5 });
     for (const k of ['byDay', 'byRoute', 'byOperator', 'byProvider', 'byChannel']) expect([k, sum(s[k])]).toEqual([k, 180_000]);
     expect(s.byProvider.map((x: any) => [x.name, x.revenue])).toEqual([['cash', 100_000], ['mock', 80_000]]);
-    expect(s.byChannel.map((x: any) => x.name)).toEqual(['COUNTER', 'ONLINE']);
+    expect(s.byChannel.map((x: any) => x.name)).toEqual(['COUNTER', 'WEB']);
     expect(s.previous).toMatchObject({ revenue: 100_000, trips: 1, bookings: 1, from: ymd(at(-1)), to: ymd(at(-1)) });
 
     const r = await fetch(`${process.env.TEST_BASE}/admin/stats/export${path}`, { headers: { Authorization: `Bearer ${admin.token}` } });
