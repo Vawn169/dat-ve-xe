@@ -1,5 +1,5 @@
 import { Gender } from '@prisma/client';
-import { IsEmail, IsEnum, IsInt, IsOptional, IsString, Length, Matches, Max, Min, MinLength } from 'class-validator';
+import { IsEmail, IsEnum, IsInt, IsOptional, IsString, Length, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { IsOmittable } from '../../common/validation';
 
 const PHONE = /^0\d{9}$/;
@@ -49,6 +49,11 @@ export class UpdateProfileDto {
 export class ChangePasswordDto {
   @IsString() currentPassword: string;
   @IsString() @MinLength(8, { message: 'Mật khẩu mới tối thiểu 8 ký tự' }) newPassword: string;
+}
+
+export class DeleteAccountDto {
+  /** Nhập lại mật khẩu để chắc chắn chính chủ (tài khoản Google/Facebook: đặt mật khẩu qua "Quên mật khẩu" trước) */
+  @IsString() @MaxLength(100) password: string;
 }
 
 export class SavedPassengerDto {

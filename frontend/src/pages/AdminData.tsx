@@ -461,6 +461,8 @@ interface AdminUser {
   phone: string;
   role: Role;
   isLocked: boolean;
+  /** Khách tự xóa tài khoản */
+  deletedAt: string | null;
   createdAt: string;
   _count: { bookings: number };
 }
@@ -583,7 +585,12 @@ export function UsersPanel() {
               {
                 title: 'Khóa',
                 dataIndex: 'isLocked',
-                render: (v: boolean, u) => <Switch size="small" checked={v} disabled={u.id === me?.id} onChange={(x) => update(u, { isLocked: x })} aria-label={`Khóa tài khoản ${u.fullName}`} />,
+                render: (v: boolean, u) =>
+                  u.deletedAt ? (
+                    <Tag>Đã xóa</Tag>
+                  ) : (
+                    <Switch size="small" checked={v} disabled={u.id === me?.id} onChange={(x) => update(u, { isLocked: x })} aria-label={`Khóa tài khoản ${u.fullName}`} />
+                  ),
               },
             ]}
           />
@@ -596,7 +603,7 @@ export function UsersPanel() {
             <div className="dp-head">
               <b>{detail.fullName}</b>
               <Tag>{ROLE_LABEL[detail.role]}</Tag>
-              {detail.isLocked && <Tag color="red">Đang bị khóa</Tag>}
+              {detail.deletedAt ? <Tag>Đã xóa {fmtDay(detail.deletedAt)}</Tag> : detail.isLocked && <Tag color="red">Đang bị khóa</Tag>}
             </div>
             <p>
               {detail.email} <Tag color={detail.emailVerifiedAt ? 'green' : 'gold'}>{detail.emailVerifiedAt ? 'Email đã xác minh' : 'Email chưa xác minh'}</Tag>

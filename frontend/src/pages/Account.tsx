@@ -1,5 +1,5 @@
-import { DeleteOutlined, LockOutlined, PlusOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons';
-import { Alert, Empty, Form, Input, InputNumber, Modal, Popconfirm, Select, Tabs } from 'antd';
+import { DeleteOutlined, LockOutlined, PlusOutlined, TeamOutlined, UserDeleteOutlined, UserOutlined } from '@ant-design/icons';
+import { Alert, Checkbox, Empty, Form, Input, InputNumber, Modal, Popconfirm, Select, Tabs } from 'antd';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { ApiError, api, setToken } from '../api';
@@ -161,6 +161,15 @@ export function Account() {
               </section>
             ),
           },
+          ...(user.role === 'CUSTOMER'
+            ? [
+                {
+                  key: 'delete',
+                  label: <span><UserDeleteOutlined /> Xóa tài khoản</span>,
+                  children: <DeleteAccount />,
+                },
+              ]
+            : []),
           {
             key: 'passengers',
             label: <span><TeamOutlined /> Hành khách thường đi</span>,
@@ -224,6 +233,55 @@ export function Account() {
 }
 
 /** F02: quên mật khẩu – gửi link đặt lại qua email */
+/** Khách tự xóa tài khoản: nhập lại mật khẩu, đồng ý rõ ràng, rồi đăng xuất */
+function DeleteAccount() {
+  const { logout } = useAuth();
+  const nav = useNavigate();
+  const [password, setPassword] = useState('');
+  const [agree, setAgree] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setErr(null);
+    setBusy(true);
+    try {
+      await api('/auth/me/delete', { method: 'POST', body: { password } });
+      logout();
+      message.success('Đã xóa tài khoản. Cảm ơn bạn đã sử dụng dịch vụ.');
+      nav('/', { replace: true });
+    } catch (e) {
+      setErr(errMsg(e, 'Không xóa được tài khoản'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="card" aria-label="Xóa tài khoản">
+      <h3>Xóa tài khoản</h3>
+      <ul className="muted">
+        <li>Họ tên, email, số điện thoại, hành khách đã lưu và lịch sử trò chuyện với trợ lý sẽ bị xóa. Không khôi phục được.</li>
+        <li>Đơn cũ vẫn được nhà xe giữ để đối soát doanh thu, nhưng không còn tên, số điện thoại, email.</li>
+        <li>Chỉ xóa được khi không còn vé chưa đi, đơn chờ thanh toán hoặc tiền đang chờ hoàn.</li>
+        <li>Đăng nhập bằng Google/Facebook mà chưa có mật khẩu: dùng "Quên mật khẩu" để đặt mật khẩu trước.</li>
+      </ul>
+      <Form layout="vertical" onFinish={submit} requiredMark={false}>
+        <Form.Item label="Nhập mật khẩu để xác nhận">
+          <Input.Password id="del-password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        </Form.Item>
+        <Form.Item>
+          <Checkbox id="del-agree" checked={agree} onChange={(e) => setAgree(e.target.checked)}>
+            Tôi hiểu tài khoản sẽ bị xóa vĩnh viễn
+          </Checkbox>
+        </Form.Item>
+        {err && <Alert type="error" showIcon message={err} style={{ marginBottom: 12 }} />}
+        <button className="btn-outline danger" type="submit" disabled={!password || !agree || busy}>
+          Xóa tài khoản
+        </button>
+      </Form>
+    </section>
+  );
+}
+
 export function ForgotPassword() {
   const [sent, setSent] = useState(false);
   const [loading, setLoading] = useState(false);

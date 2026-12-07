@@ -1,14 +1,14 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { Prisma, User } from '@prisma/client';
+import { BookingStatus, Prisma, RefundStatus, Role, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { createHash, randomBytes, randomInt } from 'crypto';
 import { AppException, ErrorCode, notFound } from '../common/errors';
 import { escapeHtml } from '../common/html';
 import { MailService, mailLayout } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { ChangePasswordDto, LoginDto, RegisterDto, ResetPasswordDto, SavedPassengerDto, UpdateProfileDto } from './dto/auth.dto';
+import { ChangePasswordDto, DeleteAccountDto, LoginDto, RegisterDto, ResetPasswordDto, SavedPassengerDto, UpdateProfileDto } from './dto/auth.dto';
 
 const RESET_TTL_MINUTES = 30;
 const LOGIN_CODE_TTL_MINUTES = 10;
@@ -264,6 +264,72 @@ export class AuthService {
     });
     // Các thiết bị khác bị đăng xuất; thiết bị đang dùng nhận token mới để không bị văng ra
     return { message: 'Đã đổi mật khẩu', ...(await this.issueToken(updated)) };
+  }
+
+  /**
+   * Khách tự xóa tài khoản. Không xóa hẳn dòng users vì đơn, đánh giá, nhật ký còn trỏ tới (cần cho đối soát doanh thu):
+   * thay vào đó xóa/ẩn danh mọi thông tin cá nhân, khóa và hủy mọi token đã cấp.
+   * Còn vé sắp đi, đơn chờ thanh toán hoặc tiền chưa hoàn xong thì chưa cho xóa (khách sẽ mất cách nhận vé / nhận tiền).
+   */
+  async deleteAccount(userId: number, dto: DeleteAccountDto) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user || user.deletedAt) throw notFound('tài khoản');
+    if (user.role !== Role.CUSTOMER) {
+      throw new AppException(ErrorCode.FORBIDDEN, 'Tài khoản nhân viên/quản trị do quản trị viên khóa, không tự xóa', HttpStatus.FORBIDDEN);
+    }
+    if (!(await bcrypt.compare(dto.password, user.passwordHash))) {
+      throw new AppException(ErrorCode.WRONG_PASSWORD, 'Mật khẩu không đúng');
+    }
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      // Khóa dòng tài khoản: tránh xóa xen giữa lúc đang đặt vé
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+      const active = await tx.booking.findMany({
+        where: {
+          userId,
+          OR: [
+            { status: BookingStatus.PAID, trip: { arriveAt: { gt: now } } },
+            { status: BookingStatus.PENDING_PAYMENT, expiresAt: { gt: now } },
+            { status: BookingStatus.NEEDS_REFUND },
+            { refunds: { some: { status: { in: [RefundStatus.PENDING, RefundStatus.MANUAL, RefundStatus.FAILED] } } } },
+          ],
+        },
+        select: { code: true },
+        take: 5,
+      });
+      if (active.length) {
+        throw new AppException(
+          ErrorCode.CONFLICT,
+          `Bạn còn vé chưa đi, đơn chờ thanh toán hoặc tiền đang chờ hoàn (${active.map((b) => b.code).join(', ')}). Hãy hủy hoặc đợi xong rồi xóa tài khoản.`,
+          HttpStatus.CONFLICT,
+          { bookings: active.map((b) => b.code) },
+        );
+      }
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          fullName: 'Tài khoản đã xóa',
+          email: `deleted-${userId}@deleted.invalid`,
+          phone: '',
+          passwordHash: await bcrypt.hash(randomBytes(32).toString('hex'), 4),
+          googleId: null,
+          facebookId: null,
+          emailVerifiedAt: null,
+          isLocked: true,
+          deletedAt: now,
+          tokenVersion: { increment: 1 },
+        },
+      });
+      await tx.savedPassenger.deleteMany({ where: { userId } });
+      await tx.passwordReset.deleteMany({ where: { userId } });
+      await tx.loginCode.deleteMany({ where: { userId } });
+      await tx.chatSession.deleteMany({ where: { userId } });
+      await tx.supportRequest.updateMany({ where: { userId }, data: { contactPhone: null } });
+      // Đơn cũ giữ số tiền, chuyến, ghế (đối soát); bỏ tên, SĐT, email người liên hệ và tên hành khách
+      await tx.booking.updateMany({ where: { userId }, data: { contactName: 'Khách đã xóa tài khoản', contactPhone: '', contactEmail: '' } });
+      await tx.bookingItem.updateMany({ where: { booking: { userId } }, data: { passengerName: null } });
+    });
+    return { message: 'Đã xóa tài khoản' };
   }
 
   // ---------- F04 hành khách thường đi ----------

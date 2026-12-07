@@ -112,6 +112,8 @@ model User {
   emailVerifiedAt DateTime?        @map("email_verified_at")
   /// Tăng lên 1 là mọi token đã cấp hết hiệu lực (khóa tài khoản, đổi mật khẩu…)
   tokenVersion    Int              @default(0) @map("token_version")
+  /// Khách tự xóa tài khoản: thông tin cá nhân đã bị xóa/ẩn danh, đơn cũ giữ lại để đối soát
+  deletedAt       DateTime?        @map("deleted_at")
   createdAt       DateTime         @default(now()) @map("created_at")
   updatedAt       DateTime         @updatedAt @map("updated_at")
   bookings        Booking[]        @relation("BookingUser")

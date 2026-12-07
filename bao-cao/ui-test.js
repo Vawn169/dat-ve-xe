@@ -518,11 +518,33 @@ const pickFirstOption = async (page, selectId) => {
       check('Điện thoại: trang quản trị không tràn ngang', o2 <= 1, `tràn ${o2}px`);
       await shot(m, '33_dt_quan_tri.png');
     });
+
+    await step('Xóa tài khoản', async () => {
+      const d = await newPage(browser);
+      await d.goto(BASE + '/', { waitUntil: 'networkidle0' });
+      const email = `xoa${Date.now()}@example.com`;
+      await d.evaluate(async (email) => {
+        const body = JSON.stringify({ fullName: 'Khách Sẽ Xóa', email, phone: '0911000123', password: 'Matkhau@123' });
+        const r = await fetch('/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+        localStorage.setItem('dvx_token', (await r.json()).data.accessToken);
+      }, email);
+      await d.goto(BASE + '/tai-khoan', { waitUntil: 'networkidle0' });
+      await d.waitForSelector('.account-tabs');
+      await clickText(d, '.ant-tabs-tab', 'Xóa tài khoản');
+      await d.waitForSelector('#del-password', { visible: true });
+      await d.type('#del-password', 'Matkhau@123');
+      await d.click('#del-agree');
+      await shot(d, '37_xoa_tai_khoan.png', false);
+      await clickText(d, 'button', 'Xóa tài khoản');
+      await d.waitForFunction(() => location.pathname === '/', { timeout: 8000 });
+      const status = await d.evaluate(async (email) => (await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: 'Matkhau@123' }) })).status, email);
+      check('Xóa tài khoản: về trang chủ, đăng nhập lại bị từ chối', status === 401, `mã ${status}`);
+    });
   } catch (e) {
     check('Lỗi khi chạy kịch bản', false, e.message);
   } finally {
     await browser.close();
-    const errs = consoleErrors.filter((t) => !/favicon|Download the React DevTools|409 \(Conflict\) @ .*muc=xe/.test(t));
+    const errs = consoleErrors.filter((t) => !/favicon|Download the React DevTools|409 \(Conflict\) @ .*muc=xe|401 \(Unauthorized\) @ http:\/\/localhost:5173\/$/.test(t));
     console.log('Lỗi console trình duyệt:', errs.length ? errs.slice(0, 10) : 'không có');
     console.log(`\nKết quả: ${results.filter((r) => r.ok).length}/${results.length} đạt`);
     fs.writeFileSync(path.join(__dirname, 'result.json'), JSON.stringify({ results, consoleErrors: errs }, null, 2));

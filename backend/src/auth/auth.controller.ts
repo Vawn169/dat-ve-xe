@@ -6,6 +6,7 @@ import { AuthUser, CurrentUser, Public } from '../common/decorators/auth.decorat
 import { AuthService } from './auth.service';
 import {
   ChangePasswordDto,
+  DeleteAccountDto,
   FacebookLoginDto,
   ForgotPasswordDto,
   GoogleLoginDto,
@@ -113,7 +114,14 @@ export class AuthController {
     return this.auth.changePassword(user.id, dto);
   }
 
-  /** F04: hành khách thường đi */
+  /** Khách tự xóa tài khoản (cần nhập lại mật khẩu) */
+  @HttpCode(200)
+  @Post('me/delete')
+  deleteAccount(@CurrentUser() user: AuthUser, @Body() dto: DeleteAccountDto) {
+    return this.auth.deleteAccount(user.id, dto);
+  }
+
+    /** F04: hành khách thường đi */
   @Get('me/passengers')
   passengers(@CurrentUser() user: AuthUser) {
     return this.auth.listPassengers(user.id);

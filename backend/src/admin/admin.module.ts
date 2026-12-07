@@ -47,7 +47,7 @@ export class AdminService {
     const s = q?.trim();
     return this.prisma.user.findMany({
       where: s ? { OR: [{ email: { contains: s, mode: 'insensitive' } }, { fullName: { contains: s, mode: 'insensitive' } }, { phone: { contains: s } }] } : {},
-      select: { id: true, fullName: true, email: true, phone: true, role: true, isLocked: true, createdAt: true, _count: { select: { bookings: true } } },
+      select: { id: true, fullName: true, email: true, phone: true, role: true, isLocked: true, deletedAt: true, createdAt: true, _count: { select: { bookings: true } } },
       orderBy: { id: 'asc' },
       take: 300,
     });
@@ -55,7 +55,9 @@ export class AdminService {
 
   async updateUser(id: number, me: AuthUser, dto: UpdateUserDto) {
     if (id === me.id) throw new AppException(ErrorCode.FORBIDDEN, 'Không tự đổi quyền hoặc tự khóa chính mình', HttpStatus.FORBIDDEN);
-    if (!(await this.prisma.user.findUnique({ where: { id } }))) throw notFound('người dùng');
+    const target = await this.prisma.user.findUnique({ where: { id } });
+    if (!target) throw notFound('người dùng');
+    if (target.deletedAt) throw new AppException(ErrorCode.CONFLICT, 'Tài khoản này đã bị chủ tài khoản xóa', HttpStatus.CONFLICT);
     // Khóa tài khoản: hủy luôn mọi token đã cấp, mở khóa lại cũng phải đăng nhập lại
     const data = dto.isLocked ? { ...dto, tokenVersion: { increment: 1 } } : dto;
     return this.prisma.user.update({ where: { id }, data, select: { id: true, role: true, isLocked: true } });
@@ -65,7 +67,7 @@ export class AdminService {
   async userDetail(id: number) {
     const user = await this.prisma.user.findUnique({
       where: { id },
-      select: { id: true, fullName: true, email: true, phone: true, role: true, isLocked: true, createdAt: true, emailVerifiedAt: true },
+      select: { id: true, fullName: true, email: true, phone: true, role: true, isLocked: true, deletedAt: true, createdAt: true, emailVerifiedAt: true },
     });
     if (!user) throw notFound('người dùng');
     const [groups, recent, openSupport] = await Promise.all([

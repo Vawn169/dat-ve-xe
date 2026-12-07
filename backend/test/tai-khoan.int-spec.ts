@@ -1,5 +1,6 @@
 import * as jwt from 'jsonwebtoken';
-import { call, db, newUser, PASSWORD, start, stop, uid } from './helpers';
+import { RefundService } from '../src/payment/refund.service';
+import { app, book, call, db, link, newTrip, newUser, pay, PASSWORD, start, stop, uid } from './helpers';
 
 const realFetch = global.fetch;
 let google: Record<string, unknown> = {};
@@ -165,4 +166,57 @@ it('3.4 JWT tự ký bằng khóa mẫu cũ không vào được API quản tr�
   const forged = jwt.sign(payload, 'doi-thanh-chuoi-bi-mat', { expiresIn: '1h' });
   expect((await call('GET', '/admin/users', undefined, admin.token)).status).toBe(200);
   expect((await call('GET', '/admin/users', undefined, forged)).status).toBe(401);
+});
+
+describe('Xóa tài khoản', () => {
+  const del = (token: string, password = PASSWORD) => call('POST', '/auth/me/delete', { password }, token);
+
+  it('sai mật khẩu, nhân viên, còn vé sắp đi: không cho xóa', async () => {
+    const u = await newUser();
+    expect((await del(u.token, 'SaiMatKhau@1')).code).toBe('WRONG_PASSWORD');
+    expect((await del((await newUser('STAFF')).token)).status).toBe(403);
+    expect((await call('POST', '/auth/me/delete', {}, u.token)).status).toBe(400);
+
+    await newTrip();
+    const b = (await book(u.token)).data;
+    const r = await del(u.token);
+    expect(r.status).toBe(409); // đơn đang chờ thanh toán
+    await pay(await link(b.code, u.token), u.token);
+    expect((await del(u.token)).status).toBe(409); // vé chưa đi
+    expect((await call('GET', '/auth/me', undefined, u.token)).status).toBe(200);
+  });
+
+  it('xóa xong: không đăng nhập lại được, token cũ hết hiệu lực, thông tin cá nhân bị xóa, đơn cũ còn để đối soát', async () => {
+    const u = await newUser('CUSTOMER', { fullName: 'Nguyễn Văn Xóa', phone: '0911222333', googleId: `g-${uid()}` });
+    await newTrip();
+    const b = (await book(u.token, { passengers: [{ name: 'Hành Khách Riêng' }] })).data;
+    await pay(await link(b.code, u.token), u.token);
+    await call('POST', `/bookings/${b.code}/cancel`, {}, u.token);
+    await app.get(RefundService, { strict: false }).processDue(); // tiền hoàn xong rồi mới xóa được
+    await call('POST', '/auth/me/passengers', { fullName: 'Người Nhà' }, u.token);
+    await call('POST', '/support', { subject: 'Hỏi', message: 'Nội dung hỏi', contactPhone: '0911222333' }, u.token);
+
+    const r = await del(u.token);
+    expect(r.status).toBe(200);
+    expect((await call('GET', '/auth/me', undefined, u.token)).status).toBe(401);
+    expect((await call('POST', '/auth/login', { email: u.email, password: PASSWORD })).status).toBe(401);
+
+    const row = await db.user.findUniqueOrThrow({ where: { id: u.id } });
+    expect(row).toMatchObject({ fullName: 'Tài khoản đã xóa', phone: '', googleId: null, isLocked: true });
+    expect(row.email).not.toBe(u.email);
+    expect(row.deletedAt).not.toBeNull();
+    expect(await db.savedPassenger.count({ where: { userId: u.id } })).toBe(0);
+    expect(await db.supportRequest.count({ where: { userId: u.id, contactPhone: { not: null } } })).toBe(0);
+
+    const kept = await db.booking.findUniqueOrThrow({ where: { code: b.code }, include: { items: true } });
+    expect(kept).toMatchObject({ status: 'CANCELLED', contactPhone: '', contactEmail: '', totalAmount: 100_000 });
+    expect(kept.items.every((i) => i.passengerName === null)).toBe(true);
+
+    // Email cũ đăng ký lại được tài khoản mới
+    expect((await call('POST', '/auth/register', { fullName: 'Người Mới', email: u.email, phone: '0911000009', password: PASSWORD })).status).toBeLessThan(300);
+
+    // Quản trị không mở khóa lại tài khoản đã xóa
+    const admin = await newUser('ADMIN');
+    expect((await call('PATCH', `/admin/users/${u.id}`, { isLocked: false }, admin.token)).status).toBe(409);
+  });
 });
