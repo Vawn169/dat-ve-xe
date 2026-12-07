@@ -6,6 +6,8 @@ export interface CreatePaymentInput {
   orderInfo: string;
   ipAddr: string;
   expiresAt?: Date;
+  /** VNPay: VNPAYQR (quét QR), VNBANK (thẻ ATM/Internet Banking), INTCARD (thẻ quốc tế). Bỏ trống = khách chọn trên trang VNPay */
+  bankCode?: string;
 }
 
 export interface VerifiedCallback {

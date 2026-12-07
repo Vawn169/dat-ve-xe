@@ -1,10 +1,9 @@
-import { SHOW_DEMO_ACCOUNTS } from '../demo';
 import { CameraOutlined, CheckCircleOutlined, DownloadOutlined, PrinterOutlined } from '@ant-design/icons';
-import { Alert, DatePicker, Empty, Form, Input, Progress, Result, Select, Table, Tabs, Tag } from 'antd';
+import { Alert, Button, DatePicker, Empty, Form, Input, Popconfirm, Progress, Select, Table, Tag } from 'antd';
 import dayjs from 'dayjs';
 import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ApiError, api, download } from '../api';
-import { useAuth } from '../auth';
 import { SeatSelector } from '../components/SeatSelector';
 import { TicketCard, TicketQr } from '../components/TicketCard';
 import { GENDER, fmtDateTime, fmtTime, money, vnToday } from '../format';
@@ -46,35 +45,93 @@ export function useManageTrips(date: string) {
   return { trips, reload };
 }
 
-/** F23, F24: quầy nhân viên – bán vé tại quầy, danh sách hành khách, soát vé lên xe */
-export function Staff() {
-  const { user, ready, requireLogin } = useAuth();
-  useEffect(() => {
-    if (!user && ready) requireLogin();
-  }, [user, ready]);
-  if (!user) return <Result status="403" title="Cần đăng nhập tài khoản nhân viên" subTitle={SHOW_DEMO_ACCOUNTS ? 'Tài khoản mẫu: staff@example.com / Matkhau@123' : undefined} />;
-  if (user.role !== 'STAFF' && user.role !== 'ADMIN') return <Result status="403" title="Trang này dành cho nhân viên nhà xe" />;
+interface BankPending {
+  id: number;
+  txnRef: string;
+  amount: number | string;
+  createdAt: string;
+  booking: { code: string; status: string; expiresAt: string | null; contactName: string; contactPhone: string };
+}
+
+/** Chuyển khoản QR ngân hàng: web không tự biết tiền đã về, nhân viên đối chiếu sao kê (số tiền + nội dung "DVX <mã vé>") rồi xác nhận */
+/** Xác nhận chuyển khoản (trang quản trị, mục "Xác nhận chuyển khoản") */
+export function BankConfirm() {
+  const [rows, setRows] = useState<BankPending[] | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+  const reload = () => {
+    setRows(null);
+    api<BankPending[]>('/payments/bank-pending').then(setRows).catch((e) => {
+      message.error(errMsg(e, 'Không tải được danh sách chuyển khoản'));
+      setRows([]);
+    });
+  };
+  useEffect(reload, []);
+  const confirm = async (r: BankPending) => {
+    setBusy(r.id);
+    try {
+      const x = await api<{ bookingCode: string; paymentStatus: string; bookingStatus: string }>(`/payments/${r.id}/bank-confirm`, { method: 'POST' });
+      if (x.bookingStatus === 'PAID') message.success(`Đã xác nhận. Vé ${x.bookingCode} đã được xuất.`);
+      else message.warning(`Đã ghi nhận tiền nhưng ghế không còn giữ được, đơn ${x.bookingCode} cần hoàn tiền cho khách.`);
+      reload();
+    } catch (e) {
+      message.error(errMsg(e, 'Không xác nhận được'));
+      reload();
+    } finally {
+      setBusy(null);
+    }
+  };
   return (
-    <div className="container section staff">
-      <div className="page-head">
-        <div>
-          <h1>Quầy nhân viên</h1>
-          <p className="muted">Bán vé trực tiếp cho khách tại quầy và soát vé khi khách lên xe.</p>
-        </div>
+    <div className="card">
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginBottom: 12 }}
+        message="Chỉ bấm xác nhận khi sao kê ngân hàng đã có khoản tiền ĐÚNG số tiền và ĐÚNG nội dung chuyển khoản."
+      />
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+        <Button onClick={reload}>Tải lại</Button>
       </div>
-      <Tabs
-        className="pill-tabs"
-        destroyOnHidden
-        items={[
-          { key: 'sell', label: 'Bán vé tại quầy', children: <CounterSale /> },
-          { key: 'check', label: 'Soát vé & danh sách hành khách', children: <CheckIn /> },
+      <Table
+        rowKey="id"
+        loading={rows === null}
+        dataSource={rows ?? []}
+        pagination={false}
+        scroll={{ x: true }}
+        locale={{ emptyText: <Empty description="Không có giao dịch chuyển khoản nào đang chờ" /> }}
+        columns={[
+          { title: 'Mã vé', render: (_, r) => <b>{r.booking.code}</b> },
+          { title: 'Nội dung cần thấy', render: (_, r) => <code>DVX {r.booking.code}</code> },
+          { title: 'Số tiền', render: (_, r) => <b>{money(Number(r.amount))}</b> },
+          { title: 'Khách', render: (_, r) => `${r.booking.contactName} · ${r.booking.contactPhone}` },
+          { title: 'Tạo lúc', render: (_, r) => fmtDateTime(r.createdAt) },
+          {
+            title: 'Giữ chỗ',
+            render: (_, r) =>
+              r.booking.expiresAt && dayjs(r.booking.expiresAt).isBefore(dayjs()) ? <Tag color="orange">Đã hết hạn giữ chỗ</Tag> : <Tag color="green">Còn giữ chỗ</Tag>,
+          },
+          {
+            title: '',
+            render: (_, r) => (
+              <Popconfirm
+                title={`Xác nhận đã nhận ${money(Number(r.amount))} với nội dung "DVX ${r.booking.code}"?`}
+                okText="Đã nhận tiền"
+                cancelText="Chưa"
+                onConfirm={() => confirm(r)}
+              >
+                <Button type="primary" icon={<CheckCircleOutlined />} loading={busy === r.id}>
+                  Xác nhận đã nhận tiền
+                </Button>
+              </Popconfirm>
+            ),
+          },
         ]}
       />
     </div>
   );
 }
 
-function CounterSale() {
+/** F23: bán vé tại quầy (trang quản trị, mục "Bán vé tại quầy") */
+export function CounterSale() {
   const [date, setDate] = useState(vnToday());
   const { trips, reload } = useManageTrips(date);
   const [tripId, setTripId] = useState<number | null>(null);
@@ -146,7 +203,7 @@ function CounterSale() {
         <DatePicker id="counter-date" value={dayjs(date)} allowClear={false} onChange={(d) => d && (setDate(d.format('YYYY-MM-DD')), setTripId(null), setPicked(null))} format="DD/MM/YYYY" />
         <Select
           id="counter-trip"
-          style={{ minWidth: 360, flex: 1 }}
+          style={{ minWidth: 'min(360px, 100%)', flex: 1 }}
           placeholder="Chọn chuyến"
           loading={!trips}
           value={tripId ?? undefined}
@@ -206,12 +263,14 @@ function CounterSale() {
 
 type Detector = { detect: (src: HTMLVideoElement) => Promise<{ rawValue: string }[]> };
 
-function CheckIn() {
+/** F24: soát vé & danh sách hành khách (trang quản trị, mục "Soát vé & hành khách") */
+export function CheckIn() {
   const [date, setDate] = useState(vnToday());
   const { trips } = useManageTrips(date);
   const [tripId, setTripId] = useState<number | null>(null);
   const [m, setM] = useState<Manifest | null>(null);
-  const [code, setCode] = useState('');
+  const [params] = useSearchParams(); // mở từ ô tìm kiếm: ?q=mã vé
+  const [code, setCode] = useState(params.get('q') ?? '');
   const [last, setLast] = useState<{ ok: boolean; text: string } | null>(null);
   const [scanning, setScanning] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -285,7 +344,7 @@ function CheckIn() {
     <div>
       <div className="toolbar">
         <DatePicker id="check-date" value={dayjs(date)} allowClear={false} onChange={(d) => d && (setDate(d.format('YYYY-MM-DD')), setTripId(null))} format="DD/MM/YYYY" />
-        <Select id="check-trip" style={{ minWidth: 360, flex: 1 }} placeholder="Chọn chuyến để xem danh sách" loading={!trips} value={tripId ?? undefined} onChange={setTripId} allowClear options={(trips ?? []).map((t) => ({ value: t.id, label: tripLabel(t) }))} />
+        <Select id="check-trip" style={{ minWidth: 'min(360px, 100%)', flex: 1 }} placeholder="Chọn chuyến để xem danh sách" loading={!trips} value={tripId ?? undefined} onChange={setTripId} allowClear options={(trips ?? []).map((t) => ({ value: t.id, label: tripLabel(t) }))} />
       </div>
       <section className="card checkin-box">
         <h3>Soát vé lên xe</h3>

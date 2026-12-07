@@ -50,6 +50,7 @@ export class VnpayProvider implements PaymentProvider {
       vnp_IpAddr: input.ipAddr.replace('::ffff:', '') || '127.0.0.1',
       vnp_CreateDate: vnStamp(now),
       vnp_ExpireDate: vnStamp(input.expiresAt ?? new Date(now.getTime() + 15 * 60_000)),
+      ...(input.bankCode ? { vnp_BankCode: input.bankCode } : {}),
     };
     const data = vnpSignData(params);
     return `${this.payUrl}?${data}&vnp_SecureHash=${vnpSign(data, this.secret)}`;

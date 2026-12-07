@@ -390,7 +390,8 @@ const ROLE_LABEL: Record<Role, string> = { CUSTOMER: 'Khách hàng', STAFF: 'Nh�
 
 export function UsersPanel() {
   const { user: me } = useAuth();
-  const [q, setQ] = useState('');
+  const [params] = useSearchParams(); // mở từ ô tìm kiếm: ?q=email
+  const [q, setQ] = useState(params.get('q') ?? '');
   const [role, setRole] = useState<Role | ''>('');
   const [locked, setLocked] = useState(false);
   const [rows, setRows] = useState<AdminUser[] | null>(null);

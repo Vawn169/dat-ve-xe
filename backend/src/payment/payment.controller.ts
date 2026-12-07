@@ -25,10 +25,32 @@ export class PaymentController {
     this.frontendUrl = config.get<string>('FRONTEND_URL') ?? 'http://localhost:5173';
   }
 
-  /** Tạo giao dịch và lấy URL chuyển sang trang thanh toán */
+  /** Các cách thanh toán đang bật (cổng VNPay/giả lập, chuyển khoản QR ngân hàng) */
+  @Public()
+  @Get('methods')
+  methods() {
+    return this.payments.methods();
+  }
+
+  /** Tạo giao dịch: cổng (trả URL chuyển sang VNPay) hoặc chuyển khoản (trả mã VietQR) */
   @Post()
   create(@Body() dto: CreatePaymentDto, @CurrentUser() user: AuthUser, @Ip() ip: string) {
-    return this.payments.create(dto.bookingCode, user.id, ip);
+    return this.payments.create(dto.bookingCode, user.id, ip, dto.method, dto.bankCode);
+  }
+
+  /** Chuyển khoản đang chờ đối chiếu sao kê */
+  @Roles(Role.STAFF, Role.ADMIN)
+  @Get('bank-pending')
+  bankPending() {
+    return this.payments.bankPending();
+  }
+
+  /** Nhân viên xác nhận tiền chuyển khoản đã về tài khoản → giao vé */
+  @Roles(Role.STAFF, Role.ADMIN)
+  @HttpCode(200)
+  @Post(':id/bank-confirm')
+  bankConfirm(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
+    return this.payments.confirmBank(id, user.id);
   }
 
   /** Khoản tiền đã nhận nhưng phải hoàn riêng (khách trả trùng, đơn đã hủy) */

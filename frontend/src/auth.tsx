@@ -1,4 +1,3 @@
-import { SHOW_DEMO_ACCOUNTS } from './demo';
 import { CarOutlined, LockOutlined, MailOutlined } from '@ant-design/icons';
 import { Alert, Form, Input, Modal, Tabs} from 'antd';
 import { message } from './notify';
@@ -27,6 +26,25 @@ export const useAuth = () => {
   return c;
 };
 
+const AS_CUSTOMER_KEY = 'xem_nhu_khach';
+
+/** Quản trị viên / nhân viên bấm "Về trang khách" thì được xem web như khách; không bật thì luôn bị đưa về trang quản trị */
+export function browsingAsCustomer(): boolean {
+  try {
+    return sessionStorage.getItem(AS_CUSTOMER_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+export function setBrowsingAsCustomer(on: boolean) {
+  try {
+    if (on) sessionStorage.setItem(AS_CUSTOMER_KEY, '1');
+    else sessionStorage.removeItem(AS_CUSTOMER_KEY);
+  } catch {
+    /* trình duyệt chặn lưu trữ: bỏ qua */
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
@@ -45,6 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const onLoggedIn = (u: User, token: string) => {
+    setBrowsingAsCustomer(false); // đăng nhập lại: quản trị viên / nhân viên vào thẳng trang quản trị
     setToken(token);
     setUser(u);
     setOpen(false);
@@ -65,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = () => {
+    setBrowsingAsCustomer(false);
     setToken(null);
     setUser(null);
     message.info('Đã đăng xuất');
@@ -141,7 +161,6 @@ function LoginModal({ open, onClose, onLoggedIn }: { open: boolean; onClose: () 
                     Quên mật khẩu?
                   </Link>
                 </p>
-                {SHOW_DEMO_ACCOUNTS && <p className="hint">Tài khoản mẫu (mật khẩu Matkhau@123): khach@example.com · staff@example.com · admin@example.com</p>}
                 <SocialLogin submit={submit} onEmailCode={() => { setCodeMode(true); setError(null); }} />
               </Form>
             ),

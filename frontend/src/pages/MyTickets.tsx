@@ -41,15 +41,7 @@ export function MyTickets() {
     }
   };
 
-  const payAgain = async (b: Booking) => {
-    try {
-      const p = await api<{ txnRef: string; amount: number; paymentUrl: string; provider: string }>('/payments', { method: 'POST', body: { bookingCode: b.code } });
-      if (p.provider === 'vnpay') window.location.href = p.paymentUrl;
-      else nav(`/thanh-toan?${new URLSearchParams({ txnRef: p.txnRef, amount: String(p.amount), code: b.code })}`);
-    } catch (e) {
-      message.error(e instanceof ApiError ? e.message : 'Không tạo được thanh toán');
-    }
-  };
+  const payAgain = (b: Booking) => nav(`/thanh-toan?${new URLSearchParams({ code: b.code })}`);
 
   const pdf = async (b: Booking) => {
     try {

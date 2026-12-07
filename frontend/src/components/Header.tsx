@@ -1,4 +1,4 @@
-import { CustomerServiceOutlined, DashboardOutlined, FileSearchOutlined, IdcardOutlined, LogoutOutlined, MenuOutlined, SearchOutlined, ShopOutlined, TagsOutlined, UserOutlined } from '@ant-design/icons';
+import { CustomerServiceOutlined, DashboardOutlined, FileSearchOutlined, IdcardOutlined, LogoutOutlined, MenuOutlined, SearchOutlined, TagsOutlined, UserOutlined } from '@ant-design/icons';
 import { Drawer, Dropdown } from 'antd';
 import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
@@ -37,8 +37,7 @@ export function Header() {
     { to: '/tra-cuu', icon: <FileSearchOutlined />, label: 'Tra cứu vé' },
     { to: '/ho-tro', icon: <CustomerServiceOutlined />, label: 'Hỗ trợ' },
     ...(user ? [{ to: '/tai-khoan', icon: <IdcardOutlined />, label: 'Tài khoản' }] : []),
-    ...(staff ? [{ to: '/nhan-vien', icon: <ShopOutlined />, label: 'Quầy nhân viên' }] : []),
-    ...(user?.role === 'ADMIN' ? [{ to: '/quan-tri', icon: <DashboardOutlined />, label: 'Trang quản trị' }] : []),
+    ...(staff ? [{ to: '/quan-tri', icon: <DashboardOutlined />, label: 'Trang quản trị' }] : []),
   ];
   return (
     <header className="site-header">
@@ -75,11 +74,6 @@ export function Header() {
           <NavLink to="/tra-cuu">Tra cứu vé</NavLink>
           <NavLink to="/ho-tro">Hỗ trợ</NavLink>
           {staff && (
-            <NavLink to="/nhan-vien">
-              <ShopOutlined /> Nhân viên
-            </NavLink>
-          )}
-          {user?.role === 'ADMIN' && (
             <NavLink to="/quan-tri">
               <DashboardOutlined /> Quản trị
             </NavLink>
@@ -93,8 +87,7 @@ export function Header() {
                   { key: 'tickets', icon: <TagsOutlined />, label: 'Vé của tôi', onClick: () => nav('/ve-cua-toi') },
                   { key: 'account', icon: <IdcardOutlined />, label: 'Tài khoản', onClick: () => nav('/tai-khoan') },
                   { key: 'support', icon: <CustomerServiceOutlined />, label: 'Hỗ trợ', onClick: () => nav('/ho-tro') },
-                  ...(staff ? [{ key: 'staff', icon: <ShopOutlined />, label: 'Quầy nhân viên', onClick: () => nav('/nhan-vien') }] : []),
-                  ...(user.role === 'ADMIN' ? [{ key: 'admin', icon: <DashboardOutlined />, label: 'Trang quản trị', onClick: () => nav('/quan-tri') }] : []),
+                  ...(staff ? [{ key: 'admin', icon: <DashboardOutlined />, label: 'Trang quản trị', onClick: () => nav('/quan-tri') }] : []),
                   { type: 'divider' as const },
                   {
                     key: 'logout',
@@ -140,7 +133,7 @@ export function Footer() {
         <div>
           <Logo />
           <p>Đồ án môn Quản lý dự án CNTT · Website đặt vé xe khách liên tỉnh có chọn ghế, tích hợp Chatbot AI.</p>
-          <p className="f-note">Dữ liệu tuyến, giờ chạy, giá vé và nhà xe là dữ liệu mẫu. Thanh toán đang ở chế độ giả lập.</p>
+          <p className="f-note">Dữ liệu tuyến, giờ chạy, giá vé và nhà xe là dữ liệu mẫu.</p>
         </div>
         <div>
           <h4>Tuyến phổ biến</h4>

@@ -35,6 +35,8 @@ const vnYmd = (d: Date) => new Date(d.getTime() + 7 * 3_600_000).toISOString().s
  */
 const vnDay = (col: string) => Prisma.raw(`to_char(${col} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD')`);
 const pct = (part: number, total: number) => (total ? Math.round((part / total) * 1000) / 10 : 0);
+/** Chuyến sắp hết chỗ: còn 1–3 ghế trống */
+const isAlmostFull = (sold: number, total: number) => total - sold > 0 && total - sold <= 3;
 
 @Injectable()
 export class AdminService {
@@ -150,6 +152,61 @@ export class AdminService {
     return { revenue: Number(r.revenue ?? 0), bookings: Number(r.bookings), tickets: Number(r.tickets ?? 0) };
   }
 
+  private bankPendingCount() {
+    return this.prisma.payment.count({ where: { provider: 'bank', status: PaymentStatus.PENDING } });
+  }
+
+  /**
+   * Số việc cần xử lý, cho chuông thông báo và số đỏ ở menu trang quản trị (tự gọi lại mỗi phút).
+   * Nhân viên chỉ thấy việc của quầy (chuyển khoản, hỗ trợ, chuyến sắp hết chỗ); việc hoàn tiền chỉ quản trị viên thấy.
+   */
+  async tasks(role: Role, now = new Date()) {
+    const [bankPending, openSupport, trips] = await Promise.all([
+      this.bankPendingCount(),
+      this.prisma.supportRequest.count({ where: { status: SupportStatus.OPEN } }),
+      this.prisma.trip.findMany({
+        where: { status: TripStatus.SCHEDULED, departAt: { gt: now, lte: new Date(now.getTime() + DAY_MS) } },
+        select: { _count: { select: { tripSeats: true } }, tripSeats: { where: { status: TripSeatStatus.SOLD }, select: { id: true } } },
+      }),
+    ]);
+    const almostFull = trips.filter((t) => isAlmostFull(t.tripSeats.length, t._count.tripSeats)).length;
+    if (role !== Role.ADMIN) return { bankPending, openSupport, almostFull };
+    const [needsRefund, refundDue] = await Promise.all([
+      this.prisma.booking.count({ where: { status: BookingStatus.NEEDS_REFUND } }),
+      this.prisma.payment.count({ where: { status: PaymentStatus.REFUND_DUE } }),
+    ]);
+    return { bankPending, openSupport, almostFull, needsRefund, refundDue };
+  }
+
+  /** Ô tìm kiếm chung: đơn theo mã vé / SĐT / email; quản trị viên tìm thêm được tài khoản */
+  async search(q: string, role: Role) {
+    const t = q.trim();
+    if (t.length < 2) return { bookings: [], users: [] };
+    const has = { contains: t, mode: 'insensitive' as const };
+    const bookings = await this.prisma.booking.findMany({
+      where: { OR: [{ code: { contains: t.toUpperCase() } }, { contactPhone: { contains: t } }, { contactEmail: has }] },
+      select: {
+        code: true, status: true, contactName: true, contactPhone: true,
+        trip: { select: { departAt: true, route: { select: { originCity: true, destinationCity: true } } } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 8,
+    });
+    const users =
+      role === Role.ADMIN
+        ? await this.prisma.user.findMany({
+            where: { OR: [{ email: has }, { phone: { contains: t } }, { fullName: has }] },
+            select: { id: true, fullName: true, email: true, phone: true, role: true },
+            orderBy: { id: 'asc' },
+            take: 5,
+          })
+        : [];
+    return {
+      bookings: bookings.map(({ trip, ...b }) => ({ ...b, departAt: trip.departAt, route: `${trip.route.originCity} → ${trip.route.destinationCity}` })),
+      users,
+    };
+  }
+
   /** Số liệu hôm nay, việc cần xử lý, chuyến sắp chạy và đơn mới */
   async overview(now = new Date()) {
     const today = vnYmd(now);
@@ -159,7 +216,8 @@ export class AdminService {
     const month = vnStart(`${today.slice(0, 7)}-01`);
     const last30 = new Date(t0.getTime() - 29 * DAY_MS);
 
-    const [sToday, sYesterday, sMonth, byDay, topRoutes, refundDue, needsRefund, pending, support, tripsToday, trips, recent] = await Promise.all([
+    const todayTrips = { departAt: { gte: t0, lt: t1 }, status: { not: TripStatus.CANCELLED } };
+    const [sToday, sYesterday, sMonth, byDay, topRoutes, refundDue, needsRefund, pending, support, tripsToday, trips, recent, bankPending, runningNow, seatsToday, soldToday] = await Promise.all([
       this.sales(t0, t1),
       this.sales(new Date(t0.getTime() - DAY_MS), t0),
       this.sales(month, t1),
@@ -178,7 +236,7 @@ export class AdminService {
       this.prisma.booking.count({ where: { status: BookingStatus.NEEDS_REFUND } }),
       this.prisma.booking.count({ where: { status: BookingStatus.PENDING_PAYMENT, expiresAt: { gt: now } } }),
       this.prisma.supportRequest.count({ where: { status: SupportStatus.OPEN } }),
-      this.prisma.trip.count({ where: { departAt: { gte: t0, lt: t1 }, status: { not: TripStatus.CANCELLED } } }),
+      this.prisma.trip.count({ where: todayTrips }),
       this.prisma.trip.findMany({
         where: { status: TripStatus.SCHEDULED, departAt: { gt: now, lte: new Date(now.getTime() + DAY_MS) } },
         include: { route: { include: { operator: { select: { name: true } } } }, bus: true, tripSeats: { select: { status: true } } },
@@ -189,6 +247,10 @@ export class AdminService {
         orderBy: { createdAt: 'desc' },
         take: 6,
       }),
+      this.bankPendingCount(),
+      this.prisma.trip.count({ where: { departAt: { lte: now }, arriveAt: { gt: now }, status: { not: TripStatus.CANCELLED } } }),
+      this.prisma.tripSeat.count({ where: { trip: todayTrips } }),
+      this.prisma.tripSeat.count({ where: { trip: todayTrips, status: TripSeatStatus.SOLD } }),
     ]);
     const upcoming = trips.map((t) => {
       const sold = t.tripSeats.filter((s) => s.status === TripSeatStatus.SOLD).length;
@@ -207,7 +269,13 @@ export class AdminService {
       today,
       sales: { today: sToday, yesterday: sYesterday, month: sMonth },
       tripsToday,
+      /** Chuyến đã xuất bến nhưng chưa tới nơi */
+      runningNow,
+      /** Tỉ lệ ghế đã bán trên các chuyến chạy hôm nay (%) */
+      occupancyToday: pct(soldToday, seatsToday),
       todo: {
+        bankPending,
+        almostFull: upcoming.filter((t) => isAlmostFull(t.sold, t.total)).length,
         refundDue: refundDue._count,
         refundDueAmount: refundDue._sum.amount ?? 0,
         needsRefund,
@@ -442,6 +510,20 @@ export class AdminController {
   @Get('mails')
   mails() {
     return this.admin.mails();
+  }
+
+  /** Số việc cần xử lý (chuông thông báo, số đỏ ở menu) */
+  @Roles(Role.ADMIN, Role.STAFF)
+  @Get('tasks')
+  tasks(@CurrentUser() user: AuthUser) {
+    return this.admin.tasks(user.role);
+  }
+
+  /** Ô tìm kiếm chung ở thanh trên cùng trang quản trị */
+  @Roles(Role.ADMIN, Role.STAFF)
+  @Get('search')
+  search(@CurrentUser() user: AuthUser, @Query('q') q = '') {
+    return this.admin.search(String(q).slice(0, 100), user.role);
   }
 
   /** Tổng quan: số liệu hôm nay, việc cần xử lý, chuyến sắp chạy, đơn mới */

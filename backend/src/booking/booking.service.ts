@@ -668,7 +668,14 @@ export class BookingService {
    * Khách đóng trang rồi bấm thanh toán lại sẽ nhận đúng link cũ, nên mỗi đơn chỉ có 1 link còn hiệu lực.
    * Đơn được khóa để bấm nhiều lần cùng lúc cũng không sinh thêm giao dịch.
    */
-  async getOrCreatePayment(code: string, userId: number, provider: string, makeUrl: (txnRef: string, b: { code: string; totalAmount: number; expiresAt: Date }) => string) {
+  async getOrCreatePayment(
+    code: string,
+    userId: number,
+    provider: string,
+    makeUrl: (txnRef: string, b: { code: string; totalAmount: number; expiresAt: Date }) => string,
+    /** Link cũ chỉ dùng lại khi đúng kiểu thanh toán (ví dụ VNPay QR khác VNPay thẻ) */
+    sameKind: (paymentUrl: string) => boolean = () => true,
+  ) {
     const found = await this.prisma.booking.findUnique({ where: { code } });
     if (!found || found.userId !== userId) throw notFound('vé');
     return this.prisma.$transaction(
@@ -678,10 +685,11 @@ export class BookingService {
         if (booking.status !== BookingStatus.PENDING_PAYMENT || booking.expiresAt <= new Date()) {
           throw new AppException(ErrorCode.BOOKING_NOT_PAYABLE, 'Đơn không còn ở trạng thái chờ thanh toán hoặc đã hết hạn', HttpStatus.CONFLICT);
         }
-        const old = await tx.payment.findFirst({
+        const olds = await tx.payment.findMany({
           where: { bookingId: booking.id, provider, status: PaymentStatus.PENDING, amount: booking.totalAmount, paymentUrl: { not: null } },
           orderBy: { id: 'desc' },
         });
+        const old = olds.find((p) => p.paymentUrl && sameKind(p.paymentUrl));
         if (old?.paymentUrl) return { booking, txnRef: old.txnRef, paymentUrl: old.paymentUrl };
 
         const txnRef = `${booking.code}-${Date.now()}`;

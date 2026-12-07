@@ -1,4 +1,6 @@
 // Chạy thử giao diện bằng Chrome thật: bấm qua các luồng của 35 chức năng, chụp màn hình.
+// Kịch bản tạo đơn, thêm xe 51B-999.99, sửa điểm đón… nên chạy trên database thử vừa nạp lại dữ liệu mẫu (datve_test), không chạy trên datve.
+// Cần vite chạy với VITE_MOCK_PAYMENT=true để trang thanh toán có cổng giả lập.
 const puppeteer = require('puppeteer-core');
 const path = require('path');
 const fs = require('fs');
@@ -105,6 +107,10 @@ const pickFirstOption = async (page, selectId) => {
       await p1.waitForSelector('#contact-name', { timeout: 8000 });
       await sleep(500);
       check('F11/F04 Điểm đón trả, thông tin hành khách từng ghế', (await p1.$$('.pax')).length === 2);
+      // Ghế nào chưa có tên (tài khoản chưa lưu hành khách thường đi) thì điền tay
+      for (const el of await p1.$$('input[id^="pax-name-"]')) {
+        if (!(await el.evaluate((n) => n.value))) await el.type('Trần Thị Thử');
+      }
       await p1.type('#coupon-code', 'GIAM10');
       await clickText(p1, '.coupon button', 'Áp dụng');
       await p1.waitForSelector('.coupon ~ .ok, small.ok', { timeout: 5000 });
@@ -115,7 +121,14 @@ const pickFirstOption = async (page, selectId) => {
       code = new URL(p1.url()).searchParams.get('code');
       check('F13 Tạo đơn, chuyển sang thanh toán', !!code, code);
       await shot(p1, '06_thanh_toan.png');
-      await p1.click('.pay-actions .btn-primary');
+      // Trang thanh toán: chọn cổng giả lập (cần chạy vite với VITE_MOCK_PAYMENT=true), bấm Thanh toán, rồi Giả lập thành công
+      await p1.waitForSelector('.pay-method', { timeout: 8000 });
+      const methods = await p1.$$eval('.pay-method', (els) => els.map((e) => e.textContent));
+      check('Trang thanh toán có chuyển khoản QR ngân hàng', methods.some((t) => t.includes('Chuyển khoản')), methods.join(' | '));
+      if (!(await clickText(p1, '.pay-method', 'giả lập'))) throw new Error('Không thấy cổng giả lập: chạy vite với VITE_MOCK_PAYMENT=true');
+      await clickText(p1, '.pay-actions .btn-primary', 'Thanh toán');
+      await p1.waitForFunction(() => [...document.querySelectorAll('.pay-actions .btn-primary')].some((b) => b.textContent.includes('Giả lập thành công')), { timeout: 8000 });
+      await clickText(p1, '.pay-actions .btn-primary', 'Giả lập thành công');
       await p1.waitForSelector('.pay-success', { timeout: 10000 });
       check('F13 Thanh toán (giả lập) thành công', true);
     });
@@ -238,9 +251,24 @@ const pickFirstOption = async (page, selectId) => {
     // ---------- Nhân viên ----------
     let staffCode = null;
     const s = await newPage(browser);
-    await step('Bán vé tại quầy', async () => {
+    await step('Nhân viên vào trang quản trị riêng', async () => {
       await loginAs(s, 'staff@example.com');
+      await s.goto(BASE + '/', { waitUntil: 'networkidle0' });
+      await s.waitForSelector('.ash-side', { timeout: 10000 });
+      const menu = await s.$$eval('.ash-side nav button', (els) => els.map((e) => e.textContent.trim()));
+      check('Nhân viên đăng nhập → tự sang trang quản trị, không còn đầu trang của khách', s.url().includes('/quan-tri') && !(await s.$('.site-header')), s.url());
+      check('Nhân viên chỉ thấy 5 mục được phép', menu.length === 5, menu.join(', '));
+      check('Nhân viên mở đầu ở Bán vé tại quầy', (await text(s, '.ash-title h1')).includes('Bán vé tại quầy'));
+      await s.goto(`${BASE}/quan-tri?muc=nguoi-dung`, { waitUntil: 'networkidle0' });
+      await s.waitForSelector('.ash-title h1');
+      check('Nhân viên gõ đường dẫn mục của admin → về mục của mình', !(await text(s, '.ash-title h1')).includes('Người dùng'), await text(s, '.ash-title h1'));
       await s.goto(BASE + '/nhan-vien', { waitUntil: 'networkidle0' });
+      await s.waitForSelector('.ash-side', { timeout: 8000 });
+      check('Đường dẫn cũ /nhan-vien chuyển sang trang quản trị', s.url().includes('/quan-tri') && s.url().includes('muc=ban-ve-quay'), s.url());
+      await shot(s, '13_nv_trang_quan_tri.png', false);
+    });
+    await step('Bán vé tại quầy', async () => {
+      await s.goto(`${BASE}/quan-tri?muc=ban-ve-quay`, { waitUntil: 'networkidle0' });
       await s.waitForSelector('#counter-trip', { timeout: 8000 });
       await sleep(800);
       await pickFirstOption(s, 'counter-trip');
@@ -260,9 +288,10 @@ const pickFirstOption = async (page, selectId) => {
       await shot(s, '15_ve_tai_quay.png');
     });
     await step('Soát vé', async () => {
-      await s.goto(BASE + '/nhan-vien', { waitUntil: 'networkidle0' });
-      await clickText(s, '.ant-tabs-tab', 'Soát vé');
+      await s.goto(`${BASE}/quan-tri?muc=ban-ve-quay`, { waitUntil: 'networkidle0' });
+      await clickText(s, '.ash-side nav button', 'Soát vé');
       await s.waitForSelector('#checkin-code', { timeout: 5000 });
+      check('Bấm menu bên trái để chuyển mục', s.url().includes('muc=soat-ve'), s.url());
       await s.type('#checkin-code', `DVX|${staffCode}`);
       await clickText(s, '.checkin-box button', 'Xác nhận');
       await s.waitForSelector('.checkin-box .ant-alert', { timeout: 6000 });
@@ -276,22 +305,65 @@ const pickFirstOption = async (page, selectId) => {
       await sleep(1000);
       await shot(s, '16_soat_ve.png');
     });
+    await step('Nhân viên tìm mã vé', async () => {
+      await s.click('#admin-search');
+      await s.type('#admin-search', staffCode.slice(0, 6).toLowerCase());
+      await s.waitForSelector('.ash-search-pop button', { timeout: 6000 });
+      check('Ô tìm kiếm: gõ một phần mã vé, chữ thường vẫn ra đơn', (await text(s, '.ash-search-pop')).includes(staffCode));
+      await s.keyboard.press('Enter');
+      await s.waitForSelector('#checkin-code', { timeout: 6000 });
+      await sleep(500);
+      check('Nhân viên nhấn Enter → mở Soát vé với mã vé điền sẵn', s.url().includes('muc=soat-ve') && (await s.$eval('#checkin-code', (e) => e.value)) === staffCode, s.url());
+    });
 
     // ---------- Quản trị ----------
     const a = await newPage(browser);
     await step('Quản trị', async () => {
       await loginAs(a, 'admin@example.com');
-      await a.goto(BASE + '/quan-tri', { waitUntil: 'networkidle0' });
+      await a.goto(BASE + '/', { waitUntil: 'networkidle0' });
       await a.waitForSelector('.kpi', { timeout: 10000 });
       await sleep(800);
-      check('F30 Thống kê: 4 chỉ số + biểu đồ doanh thu theo ngày', (await a.$$('.kpi')).length === 4 && (await a.$('.bar-chart svg')));
+      const adminMenu = await a.$$eval('.ash-side nav button', (els) => els.length);
+      check('Admin đăng nhập → tự sang trang quản trị riêng, không còn đầu trang của khách', a.url().includes('/quan-tri') && !(await a.$('.site-header')), a.url());
+      check('Admin thấy đủ 16 mục trong menu', adminMenu === 16, `${adminMenu} mục`);
+      check('Tổng quan: 4 chỉ số + biểu đồ doanh thu 7 ngày', (await a.$$('.kpi')).length === 4 && (await a.$('.bar-chart svg')));
+      check('Tổng quan: bảng chuyến sắp khởi hành và khung Việc cần xử lý', (await text(a, '.admin-main')).includes('Chuyến sắp khởi hành') && (await text(a, '.admin-main')).includes('Việc cần xử lý'));
       const bars = await a.$$('.bar-chart .bar');
       if (bars.length) {
         await bars[0].hover();
         await sleep(300);
         check('F30 Rê chuột vào cột hiện chú thích', (await a.$('.chart-tip')) != null);
       }
-      await shot(a, '17_qt_thong_ke.png');
+      await shot(a, '17_qt_tong_quan.png');
+      // Chuông: danh sách việc cần xử lý, bấm vào mở đúng mục
+      await a.click('.ash-icon-btn');
+      await sleep(500);
+      const tasks = await a.$$('.ash-pop .ash-task');
+      if (tasks.length) {
+        const want = (await tasks[0].evaluate((n) => n.textContent)).trim();
+        await shot(a, '17b_qt_chuong.png', false);
+        await tasks[0].click();
+        await sleep(1000);
+        check('Chuông thông báo: bấm việc cần xử lý → mở đúng mục', a.url().includes('muc='), `${want} → ${a.url()}`);
+      } else {
+        check('Chuông thông báo: không có việc cần xử lý thì hiện danh sách trống', (await a.$('.ash-pop')) != null);
+        await a.keyboard.press('Escape');
+      }
+      // Tìm kiếm chung: mã vé bán tại quầy → mở chi tiết đơn
+      if (staffCode) {
+        await a.goto(`${BASE}/quan-tri`, { waitUntil: 'networkidle0' });
+        await a.click('#admin-search');
+        await a.type('#admin-search', staffCode.toLowerCase());
+        await a.waitForSelector('.ash-search-pop button', { timeout: 6000 });
+        await a.keyboard.press('Enter');
+        await sleep(1500);
+        check('Admin tìm mã vé, nhấn Enter → mở Đơn/vé đúng mã', a.url().includes(`muc=ve&q=${staffCode}`) && (await text(a, '.admin-main')).includes(staffCode), a.url());
+      }
+      await a.goto(`${BASE}/quan-tri?muc=thong-ke`, { waitUntil: 'networkidle0' });
+      await a.waitForSelector('.kpi', { timeout: 10000 });
+      await sleep(800);
+      check('F30 Thống kê: chỉ số + biểu đồ doanh thu theo ngày', (await a.$$('.kpi')).length >= 4 && (await a.$('.bar-chart svg')));
+      await shot(a, '17c_qt_thong_ke.png');
       const sections = [
         ['chuyen', '18_qt_chuyen_lich_chay.png'],
         ['tuyen', '19_qt_tuyen.png'],
@@ -394,6 +466,19 @@ const pickFirstOption = async (page, selectId) => {
         await (await a.$('.ant-modal .seat.BLOCKED')).click();
         await sleep(800);
       }
+    });
+    await step('Về trang khách', async () => {
+      await a.goto(`${BASE}/quan-tri`, { waitUntil: 'networkidle0' });
+      await a.click('.ash-user');
+      await a.waitForSelector('.ant-dropdown-menu-item', { visible: true, timeout: 5000 });
+      await sleep(300);
+      await clickText(a, '.ant-dropdown-menu-item', 'Về trang khách');
+      await a.waitForSelector('.site-header', { timeout: 8000 });
+      await a.goto(BASE + '/tra-cuu', { waitUntil: 'networkidle0' });
+      await sleep(500);
+      check('Admin bấm Về trang khách → xem web như khách, chuyển trang không bị đẩy về quản trị', !a.url().includes('/quan-tri') && (await a.$('.site-header')) != null, a.url());
+      check('Trang khách có nút quay lại Quản trị', (await text(a, '.site-header')).includes('Quản trị'));
+      await shot(a, '36_ve_trang_khach.png', false);
     });
 
     // ---------- Điện thoại ----------

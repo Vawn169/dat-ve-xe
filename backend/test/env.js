@@ -24,4 +24,9 @@ Object.assign(process.env, {
   GOOGLE_CLIENT_ID: 'test-google-client',
   FACEBOOK_APP_ID: 'test-fb-app',
   FACEBOOK_APP_SECRET: 'test-fb-secret',
+  // Tài khoản ngân hàng GIẢ chỉ để kiểm thử chuyển khoản (không phải tài khoản thật)
+  BANK_BIN: '970436',
+  BANK_ACCOUNT_NO: '0000000000',
+  BANK_ACCOUNT_NAME: 'Tai Khoan Kiem Thu',
+  BANK_NAME: 'Ngan hang thu',
 });

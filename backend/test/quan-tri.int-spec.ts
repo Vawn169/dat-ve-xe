@@ -173,3 +173,52 @@ describe('Đơn vé và người dùng', () => {
     expect((await call('GET', '/bookings/summary', undefined, staff.token)).status).toBe(200);
   });
 });
+
+describe('Trang quản trị riêng: việc cần xử lý, tìm kiếm chung', () => {
+  it('chuông và số đỏ ở menu: chuyển khoản chờ, hỗ trợ chưa trả lời, chuyến sắp hết chỗ; việc hoàn tiền chỉ quản trị viên thấy', async () => {
+    const admin = await newUser('ADMIN');
+    const staff = await newUser('STAFF');
+    const u = await newUser();
+    const tasks = async (token: string) => (await call('GET', '/admin/tasks', undefined, token)).data;
+    const overview = async () => (await call('GET', '/admin/overview', undefined, admin.token)).data;
+    const a = await tasks(admin.token);
+    const o1 = await overview();
+    expect(Object.keys(await tasks(staff.token)).sort()).toEqual(['almostFull', 'bankPending', 'openSupport']);
+    expect(a).toHaveProperty('needsRefund');
+    expect((await call('GET', '/admin/tasks', undefined, u.token)).status).toBe(403);
+
+    await call('POST', '/payments', { bookingCode: (await book(u.token)).data.code, method: 'bank' }, u.token);
+    await call('POST', '/support', { subject: 'Cần hỗ trợ', message: 'Nội dung cần hỗ trợ' }, u.token);
+    const full = await newTrip(); // còn đúng 2 ghế trống, chạy sau 1 giờ
+    await db.trip.update({ where: { id: full.id }, data: { departAt: new Date(Date.now() + 36e5) } });
+    const seats = await db.tripSeat.findMany({ where: { tripId: full.id }, orderBy: { seatId: 'asc' } });
+    await db.tripSeat.updateMany({ where: { id: { in: seats.slice(2).map((s) => s.id) } }, data: { status: 'SOLD' } });
+
+    const z = await tasks(admin.token);
+    expect([z.bankPending - a.bankPending, z.openSupport - a.openSupport, z.almostFull - a.almostFull]).toEqual([1, 1, 1]);
+    expect(await tasks(staff.token)).toEqual({ bankPending: z.bankPending, openSupport: z.openSupport, almostFull: z.almostFull });
+    const o2 = await overview();
+    expect([o2.todo.bankPending - o1.todo.bankPending, o2.todo.almostFull - o1.todo.almostFull]).toEqual([1, 1]);
+    expect(typeof o2.runningNow).toBe('number');
+    expect(o2.occupancyToday).toBeGreaterThanOrEqual(0);
+    expect(o2.occupancyToday).toBeLessThanOrEqual(100);
+    await newTrip();
+  });
+
+  it('tìm theo mã vé (không phân biệt hoa thường), SĐT; tài khoản chỉ quản trị viên tìm được', async () => {
+    const admin = await newUser('ADMIN');
+    const staff = await newUser('STAFF');
+    const u = await newUser();
+    const b = (await book(u.token, { contactPhone: '0987123456' })).data;
+    const search = async (q: string, token: string) => (await call('GET', `/admin/search?q=${encodeURIComponent(q)}`, undefined, token)).data;
+
+    const byCode = await search(b.code.slice(0, 6).toLowerCase(), staff.token);
+    expect(byCode.bookings.map((x: { code: string }) => x.code)).toContain(b.code);
+    expect(byCode.users).toEqual([]);
+    expect((await search('0987123456', admin.token)).bookings[0]).toMatchObject({ code: b.code, contactPhone: '0987123456', status: 'PENDING_PAYMENT' });
+    expect((await search(u.email, admin.token)).users).toEqual([expect.objectContaining({ id: u.id, email: u.email })]);
+    expect((await search(u.email, admin.token)).users[0]).not.toHaveProperty('passwordHash');
+    expect(await search('a', admin.token)).toEqual({ bookings: [], users: [] });
+    expect((await call('GET', '/admin/search?q=VE', undefined, u.token)).status).toBe(403);
+  });
+});

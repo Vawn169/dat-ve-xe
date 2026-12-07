@@ -1,80 +1,15 @@
-import { SHOW_DEMO_ACCOUNTS } from '../demo';
-import {
-  AuditOutlined,
-  BarChartOutlined,
-  CarOutlined,
-  CommentOutlined,
-  CustomerServiceOutlined,
-  DashboardOutlined,
-  GiftOutlined,
-  MailOutlined,
-  NodeIndexOutlined,
-  ReadOutlined,
-  ScheduleOutlined,
-  TagsOutlined,
-  TeamOutlined,
-  WomanOutlined,
-} from '@ant-design/icons';
-import { DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Result, Select, Skeleton, Switch, Table, Tag, TimePicker } from 'antd';
+import { WomanOutlined } from '@ant-design/icons';
+import { DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Select, Skeleton, Switch, Table, Tag, TimePicker } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
-import { useEffect, useState, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
 import { ApiError, api } from '../api';
-import { useAuth } from '../auth';
 import { shortMoney } from '../components/charts';
 import { fmtTime, money, vnToday } from '../format';
 import { message } from '../notify';
 import type { RouteInfo, SeatMap } from '../types';
-import { AuditPanel, BookingsPanel, ChatsPanel, CouponsPanel, KbPanel, MailsPanel, SupportPanel, UsersPanel } from './AdminData';
-import { OverviewPanel } from './AdminOverview';
-import { StatsPanel } from './AdminStats';
 import { useManageTrips } from './Staff';
 
 export const errMsg = (e: unknown, d: string) => (e instanceof ApiError ? e.message : d);
-
-const SECTIONS: { key: string; label: string; icon: ReactNode; el: () => ReactNode }[] = [
-  { key: 'tong-quan', label: 'Tổng quan', icon: <DashboardOutlined />, el: () => <OverviewPanel /> },
-  { key: 'thong-ke', label: 'Thống kê', icon: <BarChartOutlined />, el: () => <StatsPanel /> },
-  { key: 'chuyen', label: 'Chuyến & lịch chạy', icon: <ScheduleOutlined />, el: () => <TripsPanel /> },
-  { key: 'tuyen', label: 'Tuyến & điểm đón', icon: <NodeIndexOutlined />, el: () => <RoutesPanel /> },
-  { key: 'xe', label: 'Xe & sơ đồ ghế', icon: <CarOutlined />, el: () => <BusesPanel /> },
-  { key: 've', label: 'Đơn / vé', icon: <TagsOutlined />, el: () => <BookingsPanel /> },
-  { key: 'nguoi-dung', label: 'Người dùng', icon: <TeamOutlined />, el: () => <UsersPanel /> },
-  { key: 'ma-giam-gia', label: 'Mã giảm giá', icon: <GiftOutlined />, el: () => <CouponsPanel /> },
-  { key: 'tri-thuc', label: 'Tri thức chatbot', icon: <ReadOutlined />, el: () => <KbPanel /> },
-  { key: 'chat', label: 'Lịch sử chat', icon: <CommentOutlined />, el: () => <ChatsPanel /> },
-  { key: 'ho-tro', label: 'Hỗ trợ khách', icon: <CustomerServiceOutlined />, el: () => <SupportPanel /> },
-  { key: 'nhat-ky', label: 'Nhật ký thao tác', icon: <AuditOutlined />, el: () => <AuditPanel /> },
-  { key: 'hop-thu', label: 'Hộp thư thử nghiệm', icon: <MailOutlined />, el: () => <MailsPanel /> },
-];
-
-/** F25–F32, F34, F35: trang quản trị */
-export function Admin() {
-  const { user, ready, requireLogin } = useAuth();
-  const [params, setParams] = useSearchParams();
-  const cur = SECTIONS.find((s) => s.key === params.get('muc')) ?? SECTIONS[0];
-  useEffect(() => {
-    if (!user && ready) requireLogin();
-  }, [user, ready]);
-  if (!user) return <Result status="403" title="Cần đăng nhập quản trị viên" subTitle={SHOW_DEMO_ACCOUNTS ? 'Tài khoản mẫu: admin@example.com / Matkhau@123' : undefined} />;
-  if (user.role !== 'ADMIN') return <Result status="403" title="Chỉ quản trị viên được vào trang này" />;
-  return (
-    <div className="admin">
-      <aside className="admin-side" aria-label="Mục quản trị">
-        <span className="as-title">Hệ thống quản trị</span>
-        {SECTIONS.map((s) => (
-          <button key={s.key} className={s.key === cur.key ? 'on' : ''} onClick={() => setParams({ muc: s.key })}>
-            {s.icon} <span>{s.label}</span>
-          </button>
-        ))}
-      </aside>
-      <section className="admin-main">
-        <h1>{cur.label}</h1>
-        {cur.el()}
-      </section>
-    </div>
-  );
-}
 
 // ======================= Chuyến & lịch chạy (F27) =======================
 
@@ -105,7 +40,7 @@ const TRIP_STATUS: Record<string, { label: string; color: string }> = {
   COMPLETED: { label: 'Hoàn thành', color: 'blue' },
 };
 
-function TripsPanel() {
+export function TripsPanel() {
   const [date, setDate] = useState(vnToday());
   const { trips, reload } = useManageTrips(date);
   const [seatTrip, setSeatTrip] = useState<number | null>(null);
@@ -332,7 +267,7 @@ function BlockSeats({ tripId }: { tripId: number }) {
 
 // ======================= Tuyến (F25) =======================
 
-function RoutesPanel() {
+export function RoutesPanel() {
   const [routes, setRoutes] = useState<RouteInfo[] | null>(null);
   /** 'new' = thêm tuyến, RouteInfo = sửa tuyến đó */
   const [editing, setEditing] = useState<RouteInfo | 'new' | null>(null);
@@ -528,7 +463,7 @@ interface Layout {
 
 const AMENITIES = ['Wi-Fi', 'Nước uống', 'Khăn lạnh', 'Chăn đắp', 'Ổ sạc USB', 'TV', 'Nhà vệ sinh', 'Rèm riêng', 'Ghế massage'];
 
-function BusesPanel() {
+export function BusesPanel() {
   const [buses, setBuses] = useState<Bus[]>([]);
   const [layouts, setLayouts] = useState<Layout[]>([]);
   const [layoutId, setLayoutId] = useState<number | null>(null);
@@ -664,7 +599,7 @@ function BusesPanel() {
         <div className="page-head">
           <h3>Sơ đồ ghế</h3>
           <span className="row-actions">
-            <Select id="layout-pick" value={layoutId ?? undefined} onChange={setLayoutId} options={layouts.map((l) => ({ value: l.id, label: `${l.name} (${l.seats.length} ghế)` }))} style={{ minWidth: 260 }} />
+            <Select id="layout-pick" value={layoutId ?? undefined} onChange={setLayoutId} options={layouts.map((l) => ({ value: l.id, label: `${l.name} (${l.seats.length} ghế)` }))} style={{ minWidth: 'min(260px, 100%)' }} />
             <button className="btn-outline" onClick={() => setNewLayout(true)}>
               Tạo sơ đồ mới
             </button>

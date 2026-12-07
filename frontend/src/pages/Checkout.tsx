@@ -113,14 +113,12 @@ export function Checkout() {
           couponCode: applied?.code,
         },
       });
-      const p = await api<{ txnRef: string; amount: number; paymentUrl: string; provider: string }>('/payments', { method: 'POST', body: { bookingCode: b.code } });
       try {
         sessionStorage.removeItem('dvx_checkout');
       } catch {
         /* bỏ qua */
       }
-      if (p.provider === 'vnpay') window.location.href = p.paymentUrl;
-      else nav(`/thanh-toan?${new URLSearchParams({ txnRef: p.txnRef, amount: String(p.amount), code: b.code })}`);
+      nav(`/thanh-toan?${new URLSearchParams({ code: b.code })}`);
     } catch (e) {
       const err = e instanceof ApiError ? e : null;
       if (err?.code === 'SEAT_NOT_HELD' || err?.code === 'SEAT_TAKEN') setError(`${err.message}. Quay lại trang tìm chuyến để chọn ghế khác.`);
