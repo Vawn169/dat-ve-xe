@@ -118,3 +118,8 @@ export class SearchTripsDto {
   @IsOptional() @Type(() => Number) @IsNumber() @Min(1) @Max(5) minRating?: number;
   @IsOptional() @IsEnum(['time', 'price', 'seats', 'rating']) sort?: 'time' | 'price' | 'seats' | 'rating';
 }
+
+/** Danh sách chuyến cho quản trị/nhân viên: ?date=YYYY-MM-DD (giờ Việt Nam), bỏ trống = từ hôm qua trở đi */
+export class ManageTripsQuery {
+  @IsOptional() @IsYmd() date?: string;
+}

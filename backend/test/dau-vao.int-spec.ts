@@ -35,6 +35,17 @@ describe('3.3 Dữ liệu xấu trả 400, không phải 500', () => {
     const body = { tripId: big, seatIds: [1], pickupStopId: 1, dropoffStopId: 1, contactName: 'Khách', contactPhone: '0911000001', contactEmail: 'a@example.com' };
     expect((await call('POST', '/bookings', body, u.token)).status).toBe(400);
   });
+
+  it('ngày sai ở danh sách chuyến cho nhân viên, nội dung gửi lên là mảng', async () => {
+    const staff = await newUser('STAFF');
+    for (const d of ['2026-99-99', 'XYZ', '-1']) expect((await call('GET', `/trips/manage/list?date=${d}`, undefined, staff.token)).status).toBe(400);
+    expect((await call('GET', '/trips/manage/list?date=2026-12-09', undefined, staff.token)).status).toBe(200);
+    expect((await call('GET', '/trips/manage/list', undefined, staff.token)).status).toBe(200);
+    expect((await call('PATCH', '/auth/me', [], staff.token)).status).toBe(400);
+    expect((await call('POST', '/support', [{ subject: 'x' }], staff.token)).status).toBe(400);
+    const admin = await newUser('ADMIN');
+    expect((await call('DELETE', '/admin/kb/2147483647', undefined, admin.token)).status).toBe(404);
+  });
 });
 
 it('3.5 có header bảo mật, không lộ X-Powered-By', async () => {

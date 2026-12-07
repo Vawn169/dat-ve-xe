@@ -55,6 +55,11 @@ export class HttpExceptionFilter implements ExceptionFilter {
       status = 409;
       code = ErrorCode.CONFLICT;
       message = 'Dữ liệu đang được dùng ở nơi khác, không thể xóa hoặc sửa';
+    } else if (exception instanceof Prisma.PrismaClientKnownRequestError && exception.code === 'P2025') {
+      // Sửa/xóa bản ghi không còn tồn tại (vd hai người cùng xóa một lúc)
+      status = 404;
+      code = ErrorCode.NOT_FOUND;
+      message = 'Không tìm thấy dữ liệu cần sửa hoặc xóa';
     } else {
       this.logger.error(exception instanceof Error ? exception.stack : String(exception));
     }

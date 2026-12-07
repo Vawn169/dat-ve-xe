@@ -5,6 +5,7 @@ import { Role } from '@prisma/client';
 import { Public, Roles } from '../common/decorators/auth.decorators';
 import { CatalogService } from './catalog.service';
 import {
+  ManageTripsQuery,
   CreateBusDto,
   CreateRouteDto,
   CreateSeatLayoutDto,
@@ -139,8 +140,8 @@ export class TripsController {
   /** Danh sách chuyến cho trang quản trị / nhân viên */
   @Roles(Role.ADMIN, Role.STAFF)
   @Get('manage/list')
-  manage(@Query('date') date?: string) {
-    return this.catalog.adminTrips(date);
+  manage(@Query() q: ManageTripsQuery) {
+    return this.catalog.adminTrips(q.date);
   }
 
   @Public()

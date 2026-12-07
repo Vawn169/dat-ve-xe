@@ -120,6 +120,7 @@ export class AdminService {
     return this.prisma.kbDocument.update({ where: { id }, data: dto });
   }
   async kbDelete(id: number) {
+    if (!(await this.prisma.kbDocument.findUnique({ where: { id } }))) throw notFound('tài liệu');
     await this.prisma.kbDocument.delete({ where: { id } });
     return { id };
   }
