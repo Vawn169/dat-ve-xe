@@ -68,10 +68,28 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
       return cur && isOpen(cur) ? p : stops.find((s) => s.type !== 'DROPOFF' && isOpen(s))?.id;
     });
     setDropoff((p) => p ?? [...stops].reverse().find((s) => s.type !== 'PICKUP')?.id);
+    return m;
   }, [tripId]);
 
+  // Ghế khách bấm lúc chưa đăng nhập: đăng nhập xong thì tự giữ ghế đó luôn
+  const pendingSeat = useRef<number | null>(null);
+
+  // Tải lại sơ đồ khi đổi người dùng (đăng nhập xong thì biết ghế nào mình đang giữ).
+  // Giữ ghế chờ SAU khi tải xong: nếu chạy song song, sơ đồ tải về muộn sẽ ghi đè ghế vừa giữ thành "trống".
   useEffect(() => {
-    load().catch((e) => message.error(e instanceof ApiError ? e.message : 'Không tải được sơ đồ ghế'));
+    let stale = false;
+    load()
+      .then((m) => {
+        if (stale || !user || pendingSeat.current === null) return;
+        const seat = m.seats.find((x) => x.seatId === pendingSeat.current);
+        pendingSeat.current = null;
+        if (seat?.status === 'AVAILABLE') void toggle(seat);
+        else if (seat?.status !== 'HELD_BY_ME' && seat) message.info(`Ghế ${seat.code} vừa có người khác chọn, bạn chọn ghế khác nhé`);
+      })
+      .catch((e) => message.error(e instanceof ApiError ? e.message : 'Không tải được sơ đồ ghế'));
+    return () => {
+      stale = true;
+    };
   }, [load, user?.id]);
 
   // Nhận cập nhật trạng thái ghế từ người khác theo thời gian thực
@@ -109,16 +127,6 @@ export function SeatSelector({ tripId, busType, departAt, mode = 'book', exactCo
 
   const setSeatStatus = (seatId: number, status: SeatStatus) =>
     setMap((prev) => prev && { ...prev, seats: prev.seats.map((s) => (s.seatId === seatId ? { ...s, status } : s)) });
-
-  // Ghế khách bấm lúc chưa đăng nhập: đăng nhập xong thì tự giữ ghế đó luôn
-  const pendingSeat = useRef<number | null>(null);
-  useEffect(() => {
-    if (!user || !map || pendingSeat.current === null) return;
-    const seat = map.seats.find((x) => x.seatId === pendingSeat.current);
-    pendingSeat.current = null;
-    if (seat?.status === 'AVAILABLE') void toggle(seat);
-    else if (seat) message.info(`Ghế ${seat.code} vừa có người khác chọn, bạn chọn ghế khác nhé`);
-  }, [user?.id, map]);
 
   const toggle = async (seat: Seat) => {
     if (!user) {

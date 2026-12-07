@@ -9,22 +9,26 @@ import { AuthProvider, browsingAsCustomer, useAuth } from './auth';
 import { NotifyBridge } from './notify';
 import { ChatWidget } from './components/ChatWidget';
 import { Footer, Header } from './components/Header';
-import { Account, ForgotPassword, ResetPassword } from './pages/Account';
-import { ChangeTrip } from './pages/ChangeTrip';
-import { Checkout } from './pages/Checkout';
-import { PaymentResult } from './pages/PaymentResult';
-import { Support } from './pages/Support';
 import { Home } from './pages/Home';
-import { Lookup } from './pages/Lookup';
-import { Payment } from './pages/Payment';
-import { MyTickets } from './pages/MyTickets';
-import { SearchResults } from './pages/SearchResults';
 import './styles.css';
 
 dayjs.locale('vi');
 
 // Trang quản trị chỉ tải khi có người mở (lazy load): khách xem web không phải tải phần code này
 const AdminShell = lazy(() => import('./components/AdminShell'));
+
+// Các trang của khách (trừ trang chủ) cũng tải khi mở tới, để lần vào web đầu tiên nhẹ hơn
+const SearchResults = lazy(() => import('./pages/SearchResults').then((m) => ({ default: m.SearchResults })));
+const Checkout = lazy(() => import('./pages/Checkout').then((m) => ({ default: m.Checkout })));
+const Payment = lazy(() => import('./pages/Payment').then((m) => ({ default: m.Payment })));
+const PaymentResult = lazy(() => import('./pages/PaymentResult').then((m) => ({ default: m.PaymentResult })));
+const MyTickets = lazy(() => import('./pages/MyTickets').then((m) => ({ default: m.MyTickets })));
+const Lookup = lazy(() => import('./pages/Lookup').then((m) => ({ default: m.Lookup })));
+const ChangeTrip = lazy(() => import('./pages/ChangeTrip').then((m) => ({ default: m.ChangeTrip })));
+const Support = lazy(() => import('./pages/Support').then((m) => ({ default: m.Support })));
+const Account = lazy(() => import('./pages/Account').then((m) => ({ default: m.Account })));
+const ForgotPassword = lazy(() => import('./pages/Account').then((m) => ({ default: m.ForgotPassword })));
+const ResetPassword = lazy(() => import('./pages/Account').then((m) => ({ default: m.ResetPassword })));
 
 function App() {
   return (
@@ -53,6 +57,7 @@ function CustomerSite() {
       <div className="app">
         <Header />
         <main className="app-main">
+          <Suspense fallback={<div className="container section"><Spin /></div>}>
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/tim-chuyen" element={<SearchResults />} />
@@ -82,6 +87,7 @@ function CustomerSite() {
               }
             />
           </Routes>
+          </Suspense>
         </main>
         <Footer />
         <ChatWidget />
