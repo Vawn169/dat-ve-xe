@@ -91,11 +91,10 @@ const pickFirstOption = async (page, selectId) => {
       await p1.type('#login-email', 'khach@example.com');
       await p1.type('#login-password', 'Matkhau@123');
       await p1.click('.ant-modal button[type=submit]');
-      await sleep(1500);
-      let seats = await p1.$$('.seat.AVAILABLE:not(.female)');
-      await seats[0].click();
+      // Đăng nhập xong thì ghế vừa bấm được giữ luôn, chỉ cần chọn thêm 1 ghế nữa
       await p1.waitForSelector('.seat.HELD_BY_ME', { timeout: 5000 });
-      seats = await p1.$$('.seat.AVAILABLE:not(.female)');
+      check('F09 Đăng nhập xong tự giữ ghế vừa bấm', (await p1.$$('.seat.HELD_BY_ME')).length === 1);
+      const seats = await p1.$$('.seat.AVAILABLE:not(.female)');
       await seats[0].click();
       await p1.waitForFunction(() => document.querySelectorAll('.seat.HELD_BY_ME').length === 2, { timeout: 5000 });
       check('F09 Giữ 2 ghế có đồng hồ đếm ngược', await p1.$('.hold-timer'));
