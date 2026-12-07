@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpStatus, Injectable, Module, Param, Patch, Post, Query, Res } from '@nestjs/common';
 import { IsOmittable, IsYmd, ParseIdPipe } from '../common/validation';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { BookingStatus, PaymentStatus, Prisma, Role, SupportStatus, TripSeatStatus, TripStatus } from '@prisma/client';
+import { BookingStatus, PaymentStatus, Prisma, RefundStatus, Role, SupportStatus, TripSeatStatus, TripStatus } from '@prisma/client';
 import { IsBoolean, IsEnum, IsString, Length } from 'class-validator';
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
@@ -174,7 +174,8 @@ export class AdminService {
     if (role !== Role.ADMIN) return { bankPending, openSupport, almostFull };
     const [needsRefund, refundDue] = await Promise.all([
       this.prisma.booking.count({ where: { status: BookingStatus.NEEDS_REFUND } }),
-      this.prisma.payment.count({ where: { status: PaymentStatus.REFUND_DUE } }),
+      // Yêu cầu hoàn cần người xử lý: tiền mặt/chuyển khoản phải trả tay, hoặc cổng từ chối
+      this.prisma.refund.count({ where: { status: { in: [RefundStatus.MANUAL, RefundStatus.FAILED] } } }),
     ]);
     return { bankPending, openSupport, almostFull, needsRefund, refundDue };
   }
@@ -233,7 +234,7 @@ export class AdminService {
              JOIN trips t ON t.id = b.trip_id JOIN routes r ON r.id = t.route_id
         WHERE b.status = 'PAID' AND p.paid_at >= ${last30} AND p.paid_at < ${t1}
         GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5`),
-      this.prisma.payment.aggregate({ where: { status: PaymentStatus.REFUND_DUE }, _count: true, _sum: { amount: true } }),
+      this.prisma.refund.aggregate({ where: { status: { in: [RefundStatus.MANUAL, RefundStatus.FAILED] } }, _count: true, _sum: { amount: true } }),
       this.prisma.booking.count({ where: { status: BookingStatus.NEEDS_REFUND } }),
       this.prisma.booking.count({ where: { status: BookingStatus.PENDING_PAYMENT, expiresAt: { gt: now } } }),
       this.prisma.supportRequest.count({ where: { status: SupportStatus.OPEN } }),

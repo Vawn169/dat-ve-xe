@@ -129,10 +129,19 @@ export class PaymentService {
     });
   }
 
-  /** Quản trị xác nhận đã chuyển tiền hoàn cho khách (hoàn tự động qua cổng chưa làm) */
-  async markRefunded(id: number) {
-    const r = await this.prisma.payment.updateMany({ where: { id, status: PaymentStatus.REFUND_DUE }, data: { status: PaymentStatus.REFUNDED } });
-    if (!r.count) throw notFound('khoản cần hoàn');
+  /** Cách cũ (giữ cho ứng dụng gọi theo mã giao dịch): đã trả tay khoản trả thừa. Trang quản trị nay dùng /payments/refunds. */
+  async markRefunded(id: number, staffId?: number) {
+    const ok = await this.prisma.$transaction(async (tx) => {
+      const r = await tx.payment.updateMany({ where: { id, status: PaymentStatus.REFUND_DUE }, data: { status: PaymentStatus.REFUNDED } });
+      if (r.count) {
+        await tx.refund.updateMany({
+          where: { paymentId: id, reason: 'OVERPAID', status: { not: 'SUCCESS' } },
+          data: { status: 'SUCCESS', processedAt: new Date(), processedById: staffId, providerRef: 'Chuyển tay' },
+        });
+      }
+      return r.count;
+    });
+    if (!ok) throw notFound('khoản cần hoàn');
     return { id, status: PaymentStatus.REFUNDED };
   }
 }

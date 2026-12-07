@@ -2,7 +2,7 @@ import { BOOKING_CUTOFF_MINUTES, pickupDeadline, tripDeadline } from '../common/
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { BookingChannel, BookingSource, BookingStatus, Gender, PaymentStatus, Prisma, Role, StopType, TripSeatStatus, TripStatus } from '@prisma/client';
+import { BookingChannel, BookingSource, BookingStatus, Gender, PaymentStatus, Prisma, RefundReason, RefundStatus, Role, StopType, TripSeatStatus, TripStatus } from '@prisma/client';
 import { AuthUser } from '../common/decorators/auth.decorators';
 import { AppException, ErrorCode, notFound } from '../common/errors';
 import { escapeHtml } from '../common/html';
@@ -24,6 +24,7 @@ const BOOKING_INCLUDE = {
   dropoffStop: true,
   items: { include: { tripSeat: { include: { seat: true } } }, orderBy: { id: 'asc' } },
   review: true,
+  refunds: { orderBy: { id: 'asc' } },
   coupon: { select: { code: true } },
 } satisfies Prisma.BookingInclude;
 type BookingFull = Prisma.BookingGetPayload<{ include: typeof BOOKING_INCLUDE }>;
@@ -57,6 +58,43 @@ export class BookingService {
   ) {
     this.holdTtl = Number(config.get('HOLD_TTL_SECONDS') ?? 600);
     this.paymentTtl = Number(config.get('PAYMENT_TTL_SECONDS') ?? 480);
+  }
+
+  /** RefundService (module thanh toán) gắn hàm này để gửi lệnh hoàn ngay sau khi hủy/đổi vé xong, không đợi lượt chạy định kỳ */
+  refundQueued?: () => void;
+
+  /** Cổng trả tiền lại tự động được; tiền mặt và chuyển khoản thì nhân viên trả tay */
+  static readonly AUTO_REFUND_PROVIDERS = ['mock', 'vnpay'];
+
+  /**
+   * Ghi yêu cầu hoàn tiền trong cùng transaction với việc hủy/đổi vé (server dừng giữa chừng thì không mất yêu cầu).
+   * Không hoàn quá số tiền còn lại của giao dịch gốc. Trả về số tiền thực sự được ghi hoàn (0 nếu không có giao dịch).
+   */
+  private async queueRefund(tx: Prisma.TransactionClient, bookingId: number, amount: number, reason: RefundReason): Promise<number> {
+    if (amount <= 0) return 0;
+    const payment = await tx.payment.findFirst({ where: { bookingId, status: PaymentStatus.SUCCESS }, orderBy: { id: 'desc' } });
+    if (!payment) return 0;
+    const done = await tx.refund.aggregate({ where: { paymentId: payment.id }, _sum: { amount: true } });
+    const value = Math.min(amount, payment.amount - (done._sum.amount ?? 0));
+    if (value <= 0) return 0;
+    await tx.refund.create({
+      data: {
+        paymentId: payment.id,
+        bookingId,
+        amount: value,
+        reason,
+        status: BookingService.AUTO_REFUND_PROVIDERS.includes(payment.provider) ? RefundStatus.PENDING : RefundStatus.MANUAL,
+      },
+    });
+    return value;
+  }
+
+  private kickRefunds() {
+    try {
+      this.refundQueued?.();
+    } catch (e) {
+      this.logger.error(`Không gửi được lệnh hoàn ngay: ${(e as Error).message}`);
+    }
   }
 
   // ---------------- Sơ đồ ghế & giữ ghế ----------------
@@ -287,6 +325,15 @@ export class BookingService {
         const waiting = booking.status === BookingStatus.PENDING_PAYMENT || booking.status === BookingStatus.EXPIRED;
         if (!waiting) {
           await finishPayment(PaymentStatus.REFUND_DUE);
+          await tx.refund.create({
+            data: {
+              paymentId,
+              bookingId,
+              amount: payment.amount,
+              reason: RefundReason.OVERPAID,
+              status: BookingService.AUTO_REFUND_PROVIDERS.includes(payment.provider) ? RefundStatus.PENDING : RefundStatus.MANUAL,
+            },
+          });
           return { duplicate: false, paymentStatus: PaymentStatus.REFUND_DUE };
         }
 
@@ -321,7 +368,8 @@ export class BookingService {
     const seatIds = booking.items.map((i) => i.tripSeat.seatId);
     try {
       if (paymentStatus === PaymentStatus.REFUND_DUE) {
-        this.logger.warn(`Đơn ${booking.code} (${booking.status}) nhận thêm tiền → giao dịch cần hoàn riêng`);
+        this.logger.warn(`Đơn ${booking.code} (${booking.status}) nhận thêm tiền → đã ghi yêu cầu hoàn`);
+        this.kickRefunds();
       } else if (booking.status === BookingStatus.PAID) {
         await this.holds.forceRelease(booking.tripId, seatIds);
         this.gateway.emitSeats(booking.tripId, seatIds, 'SOLD');
@@ -411,12 +459,13 @@ export class BookingService {
           throw new AppException(ErrorCode.BOOKING_NOT_CANCELLABLE, 'Đã quá thời hạn hủy vé theo chính sách', HttpStatus.CONFLICT, quote);
         }
         await tx.tripSeat.updateMany({ where: { bookingId: id }, data: { status: TripSeatStatus.AVAILABLE, bookingId: null } });
-        // Chỉ giao dịch dùng cho đơn này (tối đa 1). Khoản trả thừa REFUND_DUE được hoàn riêng, không gộp vào đây.
+        // Chỉ giao dịch dùng cho đơn này (tối đa 1). Khoản trả thừa REFUND_DUE có yêu cầu hoàn riêng, không gộp vào đây.
+        const queued = await this.queueRefund(tx, id, quote.refund, RefundReason.CANCEL);
         await tx.payment.updateMany({ where: { bookingId: id, status: PaymentStatus.SUCCESS }, data: { status: PaymentStatus.REFUNDED } });
         await this.coupons.release(tx, booking);
         const updated = await tx.booking.update({
           where: { id },
-          data: { status: BookingStatus.CANCELLED, cancelledAt: new Date(), refundAmount: quote.refund },
+          data: { status: BookingStatus.CANCELLED, cancelledAt: new Date(), refundAmount: (booking.refundAmount ?? 0) + queued || quote.refund },
           include: BOOKING_INCLUDE,
         });
         return { booking, updated, quote };
@@ -434,6 +483,7 @@ export class BookingService {
     }
 
     this.gateway.emitSeats(booking.tripId, seatIds, 'AVAILABLE');
+    this.kickRefunds();
     if (booking.contactEmail) {
       await this.mail.send({
         to: booking.contactEmail,
@@ -445,7 +495,6 @@ export class BookingService {
         ),
       });
     }
-    // Ghi chú: hoàn tiền thật qua cổng thanh toán chưa làm (chỉ ghi trạng thái REFUNDED)
     return { ...this.view(updated), cancelFee: quote.fee, feePercent: quote.feePercent };
   }
 
@@ -508,13 +557,14 @@ export class BookingService {
             age: booking.items[i]?.age,
           })),
         });
+        const queued = await this.queueRefund(tx, booking.id, oldSubtotal - newSubtotal, RefundReason.CHANGE_TRIP);
         await tx.booking.update({
           where: { id: booking.id },
           data: {
             tripId: dto.tripId,
             changedFromTripId: oldTripId,
             reminderSentAt: null,
-            refundAmount: oldSubtotal > newSubtotal ? (booking.refundAmount ?? 0) + oldSubtotal - newSubtotal : booking.refundAmount,
+            refundAmount: oldSubtotal > newSubtotal ? (booking.refundAmount ?? 0) + (queued || oldSubtotal - newSubtotal) : booking.refundAmount,
           },
         });
       });
@@ -525,6 +575,7 @@ export class BookingService {
     await this.holds.forceRelease(dto.tripId, dto.seatIds);
     this.gateway.emitSeats(dto.tripId, dto.seatIds, 'SOLD');
     this.gateway.emitSeats(oldTripId, oldSeatIds, 'AVAILABLE');
+    this.kickRefunds();
     const updated = await this.prisma.booking.findUniqueOrThrow({ where: { id: booking.id }, include: BOOKING_INCLUDE });
     await this.sendTicketEmail(updated, 'Đổi vé thành công', '<p><b>Vé của bạn đã được đổi sang chuyến mới.</b> Mã vé giữ nguyên.</p>');
     return this.view(updated);
@@ -642,15 +693,17 @@ export class BookingService {
       });
       for (const b of bookings) {
         await this.coupons.release(tx, b);
+        const queued = b.status === BookingStatus.PAID ? await this.queueRefund(tx, b.id, b.totalAmount, RefundReason.TRIP_CANCELLED) : 0;
         await tx.booking.update({
           where: { id: b.id },
-          data: { status: BookingStatus.CANCELLED, cancelledAt: new Date(), refundAmount: b.status === BookingStatus.PAID ? b.totalAmount : null },
+          data: { status: BookingStatus.CANCELLED, cancelledAt: new Date(), refundAmount: b.status === BookingStatus.PAID ? (b.refundAmount ?? 0) + queued || b.totalAmount : null },
         });
         await tx.payment.updateMany({ where: { bookingId: b.id, status: PaymentStatus.SUCCESS }, data: { status: PaymentStatus.REFUNDED } });
       }
       await tx.tripSeat.updateMany({ where: { tripId, status: TripSeatStatus.SOLD }, data: { status: TripSeatStatus.AVAILABLE, bookingId: null } });
       return bookings;
     }, { maxWait: 10_000, timeout: 60_000 });
+    this.kickRefunds();
     let emailed = 0;
     for (const b of bookings) {
       if (!b.contactEmail) continue;
@@ -840,6 +893,8 @@ export class BookingService {
       couponCode: b.coupon?.code ?? null,
       totalAmount: b.totalAmount,
       refundAmount: b.refundAmount,
+      // Từng lần trả tiền lại: khách xem được tiền đã được hoàn tới đâu
+      refunds: b.refunds.map((r) => ({ amount: r.amount, reason: r.reason, status: r.status, createdAt: r.createdAt, processedAt: r.processedAt })),
       expiresAt: b.expiresAt,
       createdAt: b.createdAt,
       changedFromTripId: b.changedFromTripId,

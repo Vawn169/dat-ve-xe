@@ -1,7 +1,7 @@
 import { HttpStatus } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { AppException, ErrorCode } from '../../common/errors';
-import { CreatePaymentInput, PaymentProvider, VerifiedCallback } from './payment-provider';
+import { CreatePaymentInput, PaymentProvider, RefundInput, RefundResult, VerifiedCallback } from './payment-provider';
 
 /**
  * Cổng thanh toán GIẢ LẬP để phát triển và demo khi chưa có tài khoản sandbox.
@@ -35,5 +35,10 @@ export class MockPaymentProvider implements PaymentProvider {
       throw new AppException(ErrorCode.PAYMENT_INVALID_SIGNATURE, 'Chữ ký thanh toán không hợp lệ', HttpStatus.BAD_REQUEST);
     }
     return { txnRef, amount: Number(amount), success: status === 'success' };
+  }
+
+  /** Cổng giả lập: lệnh hoàn luôn thành công ngay */
+  async refund(input: RefundInput): Promise<RefundResult> {
+    return { ok: true, message: 'Hoàn tiền giả lập thành công', providerRef: `MOCK-${input.requestId}` };
   }
 }

@@ -102,8 +102,9 @@ describe('Tổng quan', () => {
     expect(z.sales.today.revenue - a.sales.today.revenue).toBe(100_000);
     expect(z.sales.today.tickets - a.sales.today.tickets).toBe(1);
     expect(z.sales.month.revenue - a.sales.month.revenue).toBe(100_000);
-    expect(z.todo.refundDue - a.todo.refundDue).toBe(1);
-    expect(z.todo.refundDueAmount - a.todo.refundDueAmount).toBe(100_000);
+    // Khoản trả trùng qua cổng được hoàn tự động nên không nằm trong việc cần người xử lý; đơn hủy cũng vậy
+    expect(z.todo.refundDue - a.todo.refundDue).toBe(0);
+    expect(await db.refund.count({ where: { booking: { code: { in: [b1.code, b2.code] } }, status: 'PENDING' } })).toBe(2);
     expect(z.todo.pendingPayment - a.todo.pendingPayment).toBe(1);
     expect(z.todo.openSupport - a.todo.openSupport).toBe(1);
     expect(z.upcomingCount - a.upcomingCount).toBe(1);

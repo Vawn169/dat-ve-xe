@@ -70,6 +70,21 @@ enum PaymentStatus {
   REFUND_DUE // tiền đã về nhưng không dùng cho đơn (trả trùng, đơn đã hủy): phải hoàn riêng 100%
 }
 
+/// Vì sao phải trả tiền lại cho khách
+enum RefundReason {
+  CANCEL // khách hoặc quản trị hủy vé đã thanh toán
+  TRIP_CANCELLED // nhà xe hủy chuyến
+  CHANGE_TRIP // đổi sang chuyến/ghế rẻ hơn, trả phần chênh
+  OVERPAID // tiền về khi đơn đã thanh toán hoặc đã hủy (trả trùng)
+}
+
+enum RefundStatus {
+  PENDING // chờ gửi lệnh hoàn qua cổng (hệ thống tự thử lại)
+  SUCCESS // cổng đã nhận lệnh hoàn, hoặc nhân viên đã chuyển tay
+  FAILED // cổng từ chối hoặc hết lượt thử: cần người xem
+  MANUAL // tiền mặt / chuyển khoản: nhân viên phải trả tay
+}
+
 enum SupportType {
   QUESTION
   COMPLAINT
@@ -109,6 +124,7 @@ model User {
   supportRequests SupportRequest[] @relation("SupportUser")
   supportReplies  SupportRequest[] @relation("SupportRepliedBy")
   auditLogs       AuditLog[]
+  refundsDone     Refund[]         @relation("RefundProcessedBy")
 
   @@map("users")
 }
@@ -300,6 +316,7 @@ model Booking {
   coupon            Coupon?        @relation(fields: [couponId], references: [id])
   items             BookingItem[]
   payments          Payment[]
+  refunds           Refund[]
   tripSeats         TripSeat[]
   review            Review?
 
@@ -338,9 +355,37 @@ model Payment {
   paidAt     DateTime?     @map("paid_at")
   createdAt  DateTime      @default(now()) @map("created_at")
   booking    Booking       @relation(fields: [bookingId], references: [id])
+  refunds    Refund[]
 
   @@index([bookingId])
   @@map("payments")
+}
+
+/// Một lần trả tiền lại cho khách. Tạo cùng transaction với việc hủy/đổi vé, gửi cổng thanh toán sau khi transaction xong.
+model Refund {
+  id            Int          @id @default(autoincrement())
+  paymentId     Int          @map("payment_id")
+  bookingId     Int          @map("booking_id")
+  amount        Int
+  reason        RefundReason
+  status        RefundStatus @default(PENDING)
+  attempts      Int          @default(0)
+  /// Lần thử kế tiếp (lùi dần sau mỗi lần lỗi); cũng dùng để giữ chỗ khi đang gửi, tránh hai tiến trình gửi trùng
+  nextTryAt     DateTime     @default(now()) @map("next_try_at")
+  lastError     String?      @map("last_error")
+  /// Mã giao dịch hoàn phía cổng, hoặc ghi chú của nhân viên khi chuyển tay
+  providerRef   String?      @map("provider_ref")
+  rawData       Json?        @map("raw_data")
+  processedAt   DateTime?    @map("processed_at")
+  processedById Int?         @map("processed_by_id")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  payment       Payment      @relation(fields: [paymentId], references: [id])
+  booking       Booking      @relation(fields: [bookingId], references: [id])
+  processedBy   User?        @relation("RefundProcessedBy", fields: [processedById], references: [id])
+
+  @@index([status, nextTryAt])
+  @@index([bookingId])
+  @@map("refunds")
 }
 
 model Coupon {

@@ -4,66 +4,149 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { GENDER, PAYMENT_STATUS, PROVIDER, STATUS, channelLabel, fmtDateTime, fmtDay, money } from '../format';
+import { GENDER, PAYMENT_STATUS, PROVIDER, REFUND_REASON, REFUND_STATUS, STATUS, channelLabel, fmtDateTime, fmtDay, money } from '../format';
 import { message } from '../notify';
-import type { Booking, BookingStatus, Role } from '../types';
+import type { Booking, BookingStatus, RefundReason, RefundStatus, Role } from '../types';
 import { errMsg } from './Admin';
 import { SUPPORT_STATUS, SUPPORT_TYPE, type SupportItem } from './Support';
 
 // ======================= Đơn / vé (F28) =======================
 
-interface RefundDue {
+interface RefundRow {
   id: number;
-  txnRef: string;
-  provider: string;
   amount: number;
-  paidAt: string | null;
+  reason: RefundReason;
+  status: RefundStatus;
+  attempts: number;
+  lastError: string | null;
+  providerRef: string | null;
+  createdAt: string;
+  processedAt: string | null;
+  payment: { provider: string; txnRef: string };
   booking: { code: string; contactName: string; contactPhone: string };
+  processedBy: { fullName: string } | null;
 }
 
-/** Khoản tiền khách trả thừa (trả trùng, trả cho đơn đã hủy): phải chuyển hoàn riêng rồi xác nhận ở đây */
-function RefundDueBox() {
-  const [rows, setRows] = useState<RefundDue[]>([]);
-  const load = () => api<RefundDue[]>('/payments/refund-due').then(setRows).catch((e) => message.error(errMsg(e, 'Không tải được danh sách cần hoàn tiền')));
+const NEED_ACTION: RefundStatus[] = ['MANUAL', 'FAILED'];
+type RefundView = 'todo' | 'PENDING' | 'SUCCESS';
+
+/**
+ * Hoàn tiền: hủy/đổi vé hoặc khách trả thừa thì hệ thống tự ghi yêu cầu hoàn và gửi cổng thanh toán.
+ * Ở đây chỉ còn việc của người: trả tay tiền mặt/chuyển khoản, hoặc xử lý lệnh cổng từ chối.
+ */
+function RefundsBox() {
+  const { user } = useAuth();
+  const [rows, setRows] = useState<RefundRow[] | null>(null);
+  const [view, setView] = useState<RefundView>('todo');
+  const [busy, setBusy] = useState<number | null>(null);
+  const load = () => api<RefundRow[]>('/payments/refunds').then(setRows).catch((e) => message.error(errMsg(e, 'Không tải được danh sách hoàn tiền')));
   useEffect(() => {
     load();
   }, []);
-  const done = async (p: RefundDue) => {
+  const act = async (r: RefundRow, kind: 'done' | 'retry', note?: string) => {
+    setBusy(r.id);
     try {
-      await api(`/payments/${p.id}/refunded`, { method: 'POST' });
-      message.success(`Đã ghi nhận hoàn ${money(p.amount)} cho đơn ${p.booking.code}`);
+      const x = await api<{ status: RefundStatus; lastError: string | null }>(`/payments/refunds/${r.id}/${kind}`, { method: 'POST', body: kind === 'done' ? { note } : undefined });
+      if (x.status === 'SUCCESS') message.success(`Đã hoàn ${money(r.amount)} cho đơn ${r.booking.code}`);
+      else message.warning(`Cổng vẫn chưa nhận lệnh hoàn: ${x.lastError ?? ''}`);
       load();
     } catch (e) {
       message.error(errMsg(e, 'Không cập nhật được'));
+    } finally {
+      setBusy(null);
     }
   };
-  if (!rows.length) return null;
+  if (!rows?.length) return null;
+  const todo = rows.filter((r) => NEED_ACTION.includes(r.status));
+  const shown = view === 'todo' ? todo : rows.filter((r) => r.status === view);
   return (
-    <section className="card" style={{ marginBottom: 16 }}>
-      <h3>Khách trả thừa, cần hoàn riêng ({rows.length})</h3>
+    <section className="card" style={{ marginBottom: 16 }} aria-label="Hoàn tiền">
+      <div className="toolbar" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+        <h3 style={{ margin: 0 }}>Hoàn tiền</h3>
+        <Segmented<RefundView>
+          value={view}
+          onChange={setView}
+          options={[
+            { value: 'todo', label: `Cần xử lý (${todo.length})` },
+            { value: 'PENDING', label: 'Đang gửi cổng' },
+            { value: 'SUCCESS', label: 'Đã hoàn' },
+          ]}
+        />
+      </div>
       <Table
         size="small"
         rowKey="id"
-        pagination={false}
-        dataSource={rows}
+        pagination={shown.length > 10 ? { pageSize: 10 } : false}
+        dataSource={shown}
         scroll={{ x: true }}
+        locale={{ emptyText: view === 'todo' ? 'Không có khoản nào cần trả tay' : 'Không có' }}
         columns={[
-          { title: 'Đơn', render: (_, p) => p.booking.code },
-          { title: 'Khách', render: (_, p) => `${p.booking.contactName} · ${p.booking.contactPhone}` },
-          { title: 'Giao dịch', render: (_, p) => `${p.provider} · ${p.txnRef}` },
-          { title: 'Nhận lúc', render: (_, p) => (p.paidAt ? fmtDateTime(p.paidAt) : '') },
-          { title: 'Cần hoàn', dataIndex: 'amount', render: money, align: 'right' },
+          { title: 'Đơn', render: (_, r) => r.booking.code },
+          { title: 'Khách', render: (_, r) => `${r.booking.contactName} · ${r.booking.contactPhone}` },
+          { title: 'Lý do', render: (_, r) => REFUND_REASON[r.reason] },
+          { title: 'Trả qua', render: (_, r) => PROVIDER[r.payment.provider] ?? r.payment.provider },
+          { title: 'Số tiền', dataIndex: 'amount', render: money, align: 'right' },
+          {
+            title: 'Trạng thái',
+            render: (_, r) => (
+              <>
+                <Tag color={REFUND_STATUS[r.status].color}>{REFUND_STATUS[r.status].label}</Tag>
+                {r.status === 'FAILED' && r.lastError && <div className="muted small">{r.lastError}</div>}
+                {r.status === 'PENDING' && r.attempts > 0 && <div className="muted small">Đã thử {r.attempts} lần{r.lastError ? `: ${r.lastError}` : ''}</div>}
+                {r.status === 'SUCCESS' && (
+                  <div className="muted small">
+                    {r.processedAt ? fmtDateTime(r.processedAt) : ''}
+                    {r.processedBy ? ` · ${r.processedBy.fullName}` : ''}
+                    {r.providerRef ? ` · ${r.providerRef}` : ''}
+                  </div>
+                )}
+              </>
+            ),
+          },
           {
             title: '',
-            render: (_, p) => (
-              <Popconfirm title={`Đã chuyển hoàn ${money(p.amount)} cho khách?`} description="Chỉ xác nhận sau khi đã chuyển tiền." okText="Đã hoàn" cancelText="Chưa" onConfirm={() => done(p)}>
-                <button className="btn-outline">Đã hoàn tiền</button>
-              </Popconfirm>
-            ),
+            render: (_, r) =>
+              NEED_ACTION.includes(r.status) && (
+                <span className="row-actions">
+                  {r.status === 'FAILED' && user?.role === 'ADMIN' && (
+                    <button className="btn-outline" disabled={busy === r.id} onClick={() => act(r, 'retry')}>
+                      Thử lại
+                    </button>
+                  )}
+                  <ManualRefundButton row={r} disabled={busy === r.id} onDone={(note) => act(r, 'done', note)} />
+                </span>
+              ),
           },
         ]}
       />
     </section>
+  );
+}
+
+/** Xác nhận đã tự trả tiền, kèm ghi chú (số giao dịch chuyển khoản, trả tại quầy…) */
+function ManualRefundButton({ row, disabled, onDone }: { row: RefundRow; disabled: boolean; onDone: (note: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  return (
+    <>
+      <button className="btn-outline" disabled={disabled} onClick={() => setOpen(true)}>
+        Đã trả tay
+      </button>
+      <Modal
+        open={open}
+        title={`Đã trả ${money(row.amount)} cho đơn ${row.booking.code}?`}
+        okText="Xác nhận đã trả"
+        cancelText="Chưa"
+        onCancel={() => setOpen(false)}
+        onOk={() => {
+          setOpen(false);
+          onDone(note);
+        }}
+      >
+        <p>Chỉ xác nhận sau khi tiền đã tới tay khách.</p>
+        <Input maxLength={200} placeholder="Ghi chú: mã giao dịch chuyển khoản, trả tại quầy…" value={note} onChange={(e) => setNote(e.target.value)} />
+      </Modal>
+    </>
   );
 }
 
@@ -274,7 +357,7 @@ export function BookingsPanel() {
 
   return (
     <div>
-      <RefundDueBox />
+      <RefundsBox />
       <div className="mini-kpis">
         {SUMMARY.map((k) => {
           const x = sum.find((v) => v.status === k);

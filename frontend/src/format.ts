@@ -47,7 +47,25 @@ export const STATUS: Record<BookingStatus, { label: string; color: string }> = {
 };
 
 /** Phương thức thanh toán */
-export const PROVIDER: Record<string, string> = { mock: 'Cổng giả lập', vnpay: 'VNPay', cash: 'Tiền mặt', khac: 'Khác' };
+export const PROVIDER: Record<string, string> = { mock: 'Cổng giả lập', vnpay: 'VNPay', cash: 'Tiền mặt', bank: 'Chuyển khoản', khac: 'Khác' };
+
+export const REFUND_REASON: Record<string, string> = { CANCEL: 'Hủy vé', TRIP_CANCELLED: 'Nhà xe hủy chuyến', CHANGE_TRIP: 'Đổi vé rẻ hơn', OVERPAID: 'Trả thừa' };
+
+/** Trạng thái yêu cầu hoàn tiền, cách gọi cho quản trị */
+export const REFUND_STATUS: Record<string, { label: string; color: string }> = {
+  PENDING: { label: 'Đang gửi cổng', color: 'gold' },
+  SUCCESS: { label: 'Đã hoàn', color: 'green' },
+  FAILED: { label: 'Cổng từ chối', color: 'red' },
+  MANUAL: { label: 'Chờ trả tay', color: 'orange' },
+};
+
+/** Cùng trạng thái, cách nói cho khách */
+export const REFUND_STATUS_CUSTOMER: Record<string, string> = {
+  PENDING: 'đang xử lý',
+  SUCCESS: 'đã hoàn',
+  FAILED: 'đang xử lý',
+  MANUAL: 'nhà xe sẽ liên hệ trả lại',
+};
 
 export const PAYMENT_STATUS: Record<string, { label: string; color: string }> = {
   PENDING: { label: 'Đang chờ', color: 'gold' },

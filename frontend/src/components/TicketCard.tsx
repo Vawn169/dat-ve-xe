@@ -2,7 +2,7 @@ import { CarOutlined, EnvironmentOutlined, QrcodeOutlined } from '@ant-design/ic
 import { Rate, Tag } from 'antd';
 import QRCode from 'qrcode';
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
-import { GENDER, STATUS, dayShift, duration, fmtDate, fmtTime, mapsLink, money } from '../format';
+import { GENDER, REFUND_REASON, REFUND_STATUS_CUSTOMER, STATUS, dayShift, duration, fmtDate, fmtDateTime, fmtTime, mapsLink, money } from '../format';
 import type { Booking } from '../types';
 
 // Bản đồ theo dõi chuyến (Leaflet) khá nặng: chỉ tải khi khách bấm xem
@@ -116,8 +116,22 @@ export function TicketCard({ b, actions }: { b: Booking; actions?: ReactNode }) 
           <dd>
             <b className="price">{money(b.totalAmount)}</b>
             {b.discountAmount > 0 && <span className="muted"> (đã giảm {money(b.discountAmount)}{b.couponCode ? ` – mã ${b.couponCode}` : ''})</span>}
-            {b.refundAmount != null && <span className="refund"> · Hoàn lại {money(b.refundAmount)}</span>}
+            {b.refundAmount != null && !b.refunds?.length && <span className="refund"> · Hoàn lại {money(b.refundAmount)}</span>}
           </dd>
+          {!!b.refunds?.length && (
+            <>
+              <dt>Hoàn tiền</dt>
+              <dd>
+                {b.refunds.map((r, i) => (
+                  <div key={i}>
+                    <b className="refund">{money(r.amount)}</b> ({REFUND_REASON[r.reason].toLowerCase()}) – {REFUND_STATUS_CUSTOMER[r.status]}
+                    {r.status === 'SUCCESS' && r.processedAt ? ` lúc ${fmtDateTime(r.processedAt)}` : ''}
+                  </div>
+                ))}
+                {b.refunds.some((r) => r.status === 'SUCCESS') && <small className="muted">Thời gian tiền về tài khoản/thẻ tùy ngân hàng của bạn.</small>}
+              </dd>
+            </>
+          )}
           {b.review && (
             <>
               <dt>Đánh giá</dt>

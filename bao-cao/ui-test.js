@@ -245,8 +245,16 @@ const pickFirstOption = async (page, selectId) => {
       await sleep(1500);
       await clickText(p1, '.ant-segmented-item', 'Tất cả');
       await sleep(500);
-      const st = await text(p1, '.ticket-list');
-      check('F18 Hủy vé, hiện tiền hoàn', st.includes('Đã hủy') && st.includes('Hoàn lại'));
+      let st = await text(p1, '.ticket-list');
+      check('F18 Hủy vé, hiện tiền hoàn', st.includes('Đã hủy') && st.includes('Hoàn tiền'));
+      // Cổng giả lập nhận lệnh hoàn ngay sau khi hủy: tải lại thấy "đã hoàn"
+      await sleep(1500);
+      await p1.reload({ waitUntil: 'networkidle0' });
+      await p1.waitForSelector('.ant-segmented-item'); // tab mặc định có thể không còn vé nào
+      await clickText(p1, '.ant-segmented-item', 'Tất cả');
+      await sleep(500);
+      st = await text(p1, '.ticket-list');
+      check('Hoàn tiền tự động: vé đã hủy hiện "đã hoàn"', st.includes('đã hoàn'));
     });
 
     // ---------- Nhân viên ----------

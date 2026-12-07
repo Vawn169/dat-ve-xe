@@ -6,8 +6,9 @@ import type { Response } from 'express';
 import { AuthUser, CurrentUser, Public, Roles } from '../common/decorators/auth.decorators';
 import { AppException, ErrorCode } from '../common/errors';
 import { ParseIdPipe } from '../common/validation';
-import { CreatePaymentDto, MockPayQuery } from './dto/payment.dto';
+import { CreatePaymentDto, MockPayQuery, RefundDoneDto, RefundListQuery } from './dto/payment.dto';
 import { PaymentService } from './payment.service';
+import { RefundService } from './refund.service';
 import { MockPaymentProvider } from './providers/mock.provider';
 import { PAYMENT_PROVIDER, PaymentProvider } from './providers/payment-provider';
 
@@ -19,6 +20,7 @@ export class PaymentController {
 
   constructor(
     private readonly payments: PaymentService,
+    private readonly refunds: RefundService,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
     config: ConfigService,
   ) {
@@ -60,12 +62,35 @@ export class PaymentController {
     return this.payments.refundDue();
   }
 
-  /** Xác nhận đã chuyển tiền hoàn cho khách */
+  /** Xác nhận đã chuyển tiền hoàn cho khách (cách cũ, theo mã giao dịch) */
   @Roles(Role.ADMIN)
   @HttpCode(200)
   @Post(':id/refunded')
-  markRefunded(@Param('id', ParseIdPipe) id: number) {
-    return this.payments.markRefunded(id);
+  markRefunded(@Param('id', ParseIdPipe) id: number, @CurrentUser() user: AuthUser) {
+    return this.payments.markRefunded(id, user.id);
+  }
+
+  /** Các yêu cầu hoàn tiền (tự động qua cổng hoặc chờ trả tay) */
+  @Roles(Role.STAFF, Role.ADMIN)
+  @Get('refunds')
+  listRefunds(@Query() q: RefundListQuery) {
+    return this.refunds.list(q.status);
+  }
+
+  /** Gửi lại lệnh hoàn đã lỗi */
+  @Roles(Role.ADMIN)
+  @HttpCode(200)
+  @Post('refunds/:id/retry')
+  retryRefund(@Param('id', ParseIdPipe) id: number) {
+    return this.refunds.retry(id);
+  }
+
+  /** Nhân viên đã tự trả tiền cho khách (tiền mặt, chuyển khoản) */
+  @Roles(Role.STAFF, Role.ADMIN)
+  @HttpCode(200)
+  @Post('refunds/:id/done')
+  refundDone(@Param('id', ParseIdPipe) id: number, @Body() dto: RefundDoneDto, @CurrentUser() user: AuthUser) {
+    return this.refunds.markDone(id, user.id, dto.note);
   }
 
   /** Callback chung (cổng giả lập) */

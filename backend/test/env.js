@@ -15,6 +15,8 @@ Object.assign(process.env, {
   CHATBOT_TOOL_KEY: secret(),
   PAYMENT_PROVIDER: 'mock',
   DISABLE_THROTTLE: 'true',
+  // Hoàn tiền chỉ chạy khi kiểm thử gọi RefundService.processDue (không chạy ngầm làm kết quả lúc có lúc không)
+  REFUND_AUTO: 'false',
   APP_URL: 'http://localhost:3000',
   FRONTEND_URL: 'http://localhost:5173',
   // Không gọi dịch vụ ngoài khi kiểm thử

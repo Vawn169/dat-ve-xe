@@ -258,7 +258,7 @@ function Bell({ tasks, admin, onPick }: { tasks: Tasks; admin: boolean; onPick: 
     { n: tasks.openSupport, text: 'yêu cầu hỗ trợ chưa trả lời', q: 'muc=ho-tro' },
     { n: tasks.almostFull, text: 'chuyến trong 24 giờ tới sắp hết chỗ', q: admin ? 'muc=chuyen' : 'muc=ban-ve-quay' },
     { n: tasks.needsRefund ?? 0, text: 'đơn đã trả tiền, chờ hoàn', q: 'muc=ve&status=NEEDS_REFUND' },
-    { n: tasks.refundDue ?? 0, text: 'khoản cần hoàn riêng', q: 'muc=ve' },
+    { n: tasks.refundDue ?? 0, text: 'khoản hoàn tiền cần xử lý', q: 'muc=ve' },
   ].filter((x) => x.n > 0);
   const total = items.reduce((s, x) => s + x.n, 0);
   return (

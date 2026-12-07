@@ -115,6 +115,8 @@ export interface Booking {
   couponCode: string | null;
   totalAmount: number;
   refundAmount: number | null;
+  /** Từng lần trả tiền lại cho khách */
+  refunds?: { amount: number; reason: RefundReason; status: RefundStatus; createdAt: string; processedAt: string | null }[];
   expiresAt: string;
   createdAt: string;
   changedFromTripId: number | null;
@@ -165,3 +167,6 @@ export interface PickedSeats {
   expiresAt: number;
 }
 export type CheckoutDraft = PickedSeats;
+
+export type RefundReason = 'CANCEL' | 'TRIP_CANCELLED' | 'CHANGE_TRIP' | 'OVERPAID';
+export type RefundStatus = 'PENDING' | 'SUCCESS' | 'FAILED' | 'MANUAL';

@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { BookingModule } from '../booking/booking.module';
 import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
+import { RefundService } from './refund.service';
 import { MockPaymentProvider } from './providers/mock.provider';
 import { PAYMENT_PROVIDER, PaymentProvider } from './providers/payment-provider';
 import { VnpayProvider } from './providers/vnpay.provider';
@@ -12,6 +13,7 @@ import { VnpayProvider } from './providers/vnpay.provider';
   controllers: [PaymentController],
   providers: [
     PaymentService,
+    RefundService,
     {
       provide: PAYMENT_PROVIDER,
       inject: [ConfigService],
@@ -27,6 +29,7 @@ import { VnpayProvider } from './providers/vnpay.provider';
               config.getOrThrow<string>('VNPAY_HASH_SECRET'),
               config.get<string>('VNPAY_URL') ?? 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
               `${appUrl}/api/payments/vnpay-return`,
+              config.get<string>('VNPAY_API_URL') || 'https://sandbox.vnpayment.vn/merchant_webapi/api/transaction',
             );
           default:
             throw new Error(`PAYMENT_PROVIDER "${name}" chưa được hỗ trợ (mock | vnpay)`);

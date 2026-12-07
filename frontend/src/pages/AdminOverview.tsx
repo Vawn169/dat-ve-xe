@@ -60,7 +60,7 @@ export function OverviewPanel() {
     { n: d.todo.bankPending, title: 'Chuyển khoản chờ xác nhận', text: 'Đối chiếu sao kê rồi xác nhận để giao vé', to: '?muc=chuyen-khoan', act: 'Xác nhận', tone: 'amber' },
     { n: d.todo.openSupport, title: 'Yêu cầu hỗ trợ chưa trả lời', text: 'Khách đang chờ phản hồi', to: '?muc=ho-tro', act: 'Trả lời', tone: 'red' },
     { n: d.todo.almostFull, title: 'Chuyến sắp hết chỗ', text: 'Chuyến trong 24 giờ tới còn 1–3 ghế trống', to: '?muc=chuyen', act: 'Xem chuyến', tone: 'green' },
-    { n: d.todo.refundDue, title: 'Khoản cần hoàn riêng', text: `Tổng ${money(d.todo.refundDueAmount)}, chuyển trả thủ công`, to: '?muc=ve', act: 'Xử lý', tone: 'red' },
+    { n: d.todo.refundDue, title: 'Hoàn tiền cần người xử lý', text: `Tổng ${money(d.todo.refundDueAmount)}: trả tay tiền mặt/chuyển khoản hoặc cổng từ chối`, to: '?muc=ve', act: 'Xử lý', tone: 'red' },
     { n: d.todo.needsRefund, title: 'Đơn đã trả tiền, chờ hoàn', text: 'Chuyến bị hủy sau khi khách thanh toán', to: '?muc=ve&status=NEEDS_REFUND', act: 'Xử lý', tone: 'amber' },
     { n: d.todo.pendingPayment, title: 'Đơn chờ khách thanh toán', text: 'Ghế đang được giữ, hết hạn thì tự hủy', to: '?muc=ve&status=PENDING_PAYMENT', act: 'Xem', tone: 'blue' },
     { n: d.todo.emptyTrips, title: 'Chuyến chưa bán vé nào', text: 'Khởi hành trong 24 giờ tới', to: '?muc=chuyen', act: 'Xem chuyến', tone: 'blue' },
