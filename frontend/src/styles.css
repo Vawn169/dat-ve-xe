@@ -1144,3 +1144,8 @@ button.pay-method:focus-visible { outline: 2px solid var(--primary); outline-off
 @media (max-width: 560px) {
   .ash .kpis { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Lời / lỗ: có dấu +/− nên màu chỉ để nhìn nhanh */
+.pl-pos { color: var(--primary); font-weight: 600; }
+.pl-neg { color: var(--danger); font-weight: 600; }
+.small { font-size: 12px; }

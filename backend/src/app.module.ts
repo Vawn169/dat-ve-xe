@@ -4,6 +4,7 @@ import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AdminModule } from './admin/admin.module';
+import { FinanceModule } from './finance/finance.module';
 import { AuditInterceptor } from './admin/audit.interceptor';
 import { AuthModule } from './auth/auth.module';
 import { BookingModule } from './booking/booking.module';
@@ -58,6 +59,7 @@ class HealthController {
     CouponsModule,
     SupportModule,
     AdminModule,
+    FinanceModule,
     ChatModule,
   ],
   controllers: [HealthController],

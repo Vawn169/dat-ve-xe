@@ -127,6 +127,7 @@ model User {
   supportReplies  SupportRequest[] @relation("SupportRepliedBy")
   auditLogs       AuditLog[]
   refundsDone     Refund[]         @relation("RefundProcessedBy")
+  tripCosts       TripCost[]       @relation("TripCostCreatedBy")
 
   @@map("users")
 }
@@ -260,6 +261,7 @@ model Trip {
   tripSeats  TripSeat[]
   bookings   Booking[]
   reviews    Review[]
+  costs      TripCost[]
 
   @@unique([scheduleId, departAt])
   @@index([routeId, departAt])
@@ -544,4 +546,28 @@ model ChatMessage {
 
   @@index([sessionId])
   @@map("chat_messages")
+}
+
+enum CostCategory {
+  FUEL // nhiên liệu
+  DRIVER // lương tài xế, phụ xe
+  TOLL // phí cầu đường
+  STATION // phí bến bãi
+  OTHER
+}
+
+/// Một khoản chi của chuyến (nhập tay sau khi chạy, hoặc chép từ chuyến trước cùng tuyến). Dùng cho báo cáo lời/lỗ.
+model TripCost {
+  id          Int          @id @default(autoincrement())
+  tripId      Int          @map("trip_id")
+  category    CostCategory
+  amount      Int
+  note        String?
+  createdById Int?         @map("created_by_id")
+  createdAt   DateTime     @default(now()) @map("created_at")
+  trip        Trip         @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  createdBy   User?        @relation("TripCostCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([tripId])
+  @@map("trip_costs")
 }

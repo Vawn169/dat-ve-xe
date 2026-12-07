@@ -340,7 +340,7 @@ const pickFirstOption = async (page, selectId) => {
       await sleep(800);
       const adminMenu = await a.$$eval('.ash-side nav button', (els) => els.length);
       check('Admin đăng nhập → tự sang trang quản trị riêng, không còn đầu trang của khách', a.url().includes('/quan-tri') && !(await a.$('.site-header')), a.url());
-      check('Admin thấy đủ 16 mục trong menu', adminMenu === 16, `${adminMenu} mục`);
+      check('Admin thấy đủ 17 mục trong menu', adminMenu === 17, `${adminMenu} mục`);
       check('Tổng quan: 4 chỉ số + biểu đồ doanh thu 7 ngày', (await a.$$('.kpi')).length === 4 && (await a.$('.bar-chart svg')));
       check('Tổng quan: bảng chuyến sắp khởi hành và khung Việc cần xử lý', (await text(a, '.admin-main')).includes('Chuyến sắp khởi hành') && (await text(a, '.admin-main')).includes('Việc cần xử lý'));
       const bars = await a.$$('.bar-chart .bar');
@@ -480,6 +480,25 @@ const pickFirstOption = async (page, selectId) => {
         await shot(a, '30_qt_khoa_ghe.png', false);
         await (await a.$('.ant-modal .seat.BLOCKED')).click();
         await sleep(800);
+      }
+    });
+    await step('Chi phí & lời/lỗ', async () => {
+      await a.goto(`${BASE}/quan-tri?muc=loi-lo`, { waitUntil: 'networkidle0' });
+      await a.waitForSelector('.kpi', { timeout: 10000 });
+      const head = await text(a, '.admin-main');
+      check('Lời/lỗ: có doanh thu, chi phí, lời hoặc lỗ', head.includes('Doanh thu') && head.includes('Chi phí') && (head.includes('Lời') || head.includes('Lỗ')));
+      const ok = await clickText(a, '.ant-table-row button', 'Chi phí');
+      check('Lời/lỗ: có chuyến trong tháng để nhập chi phí', ok);
+      if (ok) {
+        await a.waitForSelector('#cost-amount', { visible: true, timeout: 8000 });
+        await sleep(400);
+        await a.type('#cost-amount', '150000');
+        await a.type('#cost-note', 'Đổ dầu');
+        await clickText(a, '.ant-drawer button', 'Thêm');
+        await a.waitForFunction(() => (document.querySelector('.ant-drawer')?.textContent ?? '').includes('Đổ dầu'), { timeout: 8000 });
+        const dr = await text(a, '.ant-drawer');
+        check('Lời/lỗ: thêm khoản chi cho chuyến, hiện tổng chi', dr.includes('150.000') && dr.includes('Tổng chi'));
+        await shot(a, '38_loi_lo_chi_phi.png', false);
       }
     });
     await step('Về trang khách', async () => {
