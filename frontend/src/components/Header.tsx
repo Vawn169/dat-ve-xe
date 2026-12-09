@@ -162,6 +162,9 @@ export function Footer() {
             <li>
               <Link to="/tai-khoan">Tài khoản</Link>
             </li>
+            <li>
+              <Link to="/xoa-tai-khoan">Xóa tài khoản</Link>
+            </li>
           </ul>
         </div>
         <div>

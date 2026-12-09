@@ -662,10 +662,18 @@ export class BookingService {
     };
   }
 
-  async checkin(raw: string) {
+  async checkin(raw: string, tripId?: number) {
     const code = parseTicketCode(raw);
     const b = await this.prisma.booking.findUnique({ where: { code }, include: BOOKING_INCLUDE });
     if (!b) throw notFound(`vé ${code}`);
+    // Quét nhầm vé của chuyến khác: không ghi lên xe, báo chuyến thật của vé để nhân viên hướng dẫn khách
+    if (tripId !== undefined && b.tripId !== tripId) {
+      const route = `${b.trip.route.originCity} → ${b.trip.route.destinationCity}`;
+      throw new AppException(ErrorCode.WRONG_TRIP, `Vé ${code} thuộc chuyến khác: ${route} lúc ${vnTime(b.trip.departAt)} ${vnDate(b.trip.departAt)}`, HttpStatus.CONFLICT, {
+        code,
+        trip: { id: b.tripId, departAt: b.trip.departAt, originCity: b.trip.route.originCity, destinationCity: b.trip.route.destinationCity, route, plateNumber: b.trip.bus.plateNumber },
+      });
+    }
     if (b.status !== BookingStatus.PAID) throw new AppException(ErrorCode.CONFLICT, `Vé ${code} không ở trạng thái đã thanh toán`, HttpStatus.CONFLICT);
     const already = b.items.every((i) => i.checkedInAt);
     if (!already) await this.prisma.bookingItem.updateMany({ where: { bookingId: b.id, checkedInAt: null }, data: { checkedInAt: new Date() } });

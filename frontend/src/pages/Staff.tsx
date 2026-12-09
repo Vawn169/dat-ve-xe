@@ -288,12 +288,12 @@ export function CheckIn() {
     const c = raw.trim();
     if (!c) return;
     try {
-      const r = await api<{ alreadyCheckedIn: boolean; ticket: Booking }>('/staff/checkin', { method: 'POST', body: { code: c } });
+      // Gửi chuyến đang soát: vé của chuyến khác bị backend từ chối (WRONG_TRIP), không bị ghi nhầm là đã lên xe
+      const r = await api<{ alreadyCheckedIn: boolean; ticket: Booking }>('/staff/checkin', { method: 'POST', body: { code: c, tripId: tripId ?? undefined } });
       const t = r.ticket;
-      const wrongTrip = tripId != null && t.trip.id !== tripId;
       setLast({
-        ok: !r.alreadyCheckedIn && !wrongTrip,
-        text: `${t.code} · ghế ${t.seats.map((s) => s.code).join(', ')} · ${t.contactName}${r.alreadyCheckedIn ? ' – VÉ NÀY ĐÃ SOÁT TRƯỚC ĐÓ' : ''}${wrongTrip ? ` – LƯU Ý: vé thuộc chuyến ${fmtDateTime(t.trip.departAt)} ${t.trip.originCity} → ${t.trip.destinationCity}` : ''}`,
+        ok: !r.alreadyCheckedIn,
+        text: `${t.code} · ghế ${t.seats.map((s) => s.code).join(', ')} · ${t.contactName}${r.alreadyCheckedIn ? ' – VÉ NÀY ĐÃ SOÁT TRƯỚC ĐÓ' : ''}`,
       });
       setCode('');
       if (tripId) loadManifest(tripId);

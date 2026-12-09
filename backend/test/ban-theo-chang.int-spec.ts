@@ -109,7 +109,7 @@ describe('Bán vé theo chặng', () => {
       ],
     };
     expect((await call('POST', '/routes', body, admin.token)).status).toBe(400);
-    body.stops[1] = { ...body.stops[1], city: 'Bảo Lộc' } as (typeof body.stops)[1];
+    body.stops[1] = { ...body.stops[1], city: 'Bảo Lộc' } as unknown as (typeof body.stops)[1];
     const ok = await call('POST', '/routes', body, admin.token);
     expect([ok.status, ok.code]).toEqual([201, undefined]);
   });

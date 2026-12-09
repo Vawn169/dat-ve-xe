@@ -555,6 +555,16 @@ const pickFirstOption = async (page, selectId) => {
       await shot(g, '39_ban_theo_chang.png', false);
     });
 
+    await step('Trang công khai hướng dẫn xóa tài khoản', async () => {
+      const x = await newPage(browser);
+      await x.goto(BASE + '/', { waitUntil: 'networkidle0' });
+      await clickText(x, '.f-links a', 'Xóa tài khoản');
+      await x.waitForSelector('.legal-page', { timeout: 8000 });
+      const t = await text(x, '.legal-page');
+      check('Chân trang có link /xoa-tai-khoan, xem được khi chưa đăng nhập', x.url().endsWith('/xoa-tai-khoan') && t.includes('Dữ liệu bị xóa') && t.includes('Dữ liệu được giữ lại') && t.includes('Không đăng nhập được'), x.url());
+      await shot(x, '40_xoa_tai_khoan_cong_khai.png');
+    });
+
     await step('Xóa tài khoản', async () => {
       const d = await newPage(browser);
       await d.goto(BASE + '/', { waitUntil: 'networkidle0' });

@@ -29,6 +29,7 @@ const Support = lazy(() => import('./pages/Support').then((m) => ({ default: m.S
 const Account = lazy(() => import('./pages/Account').then((m) => ({ default: m.Account })));
 const ForgotPassword = lazy(() => import('./pages/Account').then((m) => ({ default: m.ForgotPassword })));
 const ResetPassword = lazy(() => import('./pages/Account').then((m) => ({ default: m.ResetPassword })));
+const DeleteAccountInfo = lazy(() => import('./pages/DeleteAccountInfo').then((m) => ({ default: m.DeleteAccountInfo })));
 
 function App() {
   return (
@@ -71,6 +72,8 @@ function CustomerSite() {
             <Route path="/quen-mat-khau" element={<ForgotPassword />} />
             <Route path="/dat-lai-mat-khau" element={<ResetPassword />} />
             <Route path="/ho-tro" element={<Support />} />
+            {/* Trang công khai hướng dẫn xóa tài khoản (Google Play yêu cầu) */}
+            <Route path="/xoa-tai-khoan" element={<DeleteAccountInfo />} />
             <Route path="/nhan-vien" element={<Navigate to="/quan-tri?muc=ban-ve-quay" replace />} />
             <Route
               path="*"

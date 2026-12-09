@@ -36,6 +36,8 @@ export enum ErrorCode {
   FEMALE_ONLY_SEAT = 'FEMALE_ONLY_SEAT',
   COUPON_INVALID = 'COUPON_INVALID',
   NOT_CHANGEABLE = 'NOT_CHANGEABLE',
+  /** Soát vé: vé thuộc chuyến khác chuyến nhân viên đang soát */
+  WRONG_TRIP = 'WRONG_TRIP',
   REVIEW_NOT_ALLOWED = 'REVIEW_NOT_ALLOWED',
   ALREADY_CHECKED_IN = 'ALREADY_CHECKED_IN',
 }

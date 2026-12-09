@@ -160,6 +160,6 @@ export class StaffController {
   @HttpCode(200)
   @Post('checkin')
   checkin(@Body() dto: CheckinDto) {
-    return this.booking.checkin(dto.code);
+    return this.booking.checkin(dto.code, dto.tripId);
   }
 }

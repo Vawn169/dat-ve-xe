@@ -130,6 +130,8 @@ export class AdminCancelDto {
 export class CheckinDto {
   /** Mã vé hoặc nội dung mã QR (DVX|MAVE) */
   @IsString() @Length(6, 40) code: string;
+  /** Chuyến nhân viên đang soát. Có gửi thì vé của chuyến khác bị từ chối (WRONG_TRIP); bỏ trống = không kiểm tra (app/web bản cũ) */
+  @IsOptional() @IsInt() @Min(1) @Max(INT4_MAX) tripId?: number;
 }
 
 export class BlockSeatDto {

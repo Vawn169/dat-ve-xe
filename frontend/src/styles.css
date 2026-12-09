@@ -1152,3 +1152,7 @@ button.pay-method:focus-visible { outline: 2px solid var(--primary); outline-off
 /* Bán theo chặng */
 .seg-tag { display: inline-block; margin-top: 2px; font-size: 12px; color: var(--primary); background: #e7f5f0; border-radius: 6px; padding: 1px 6px; }
 .seg-hint { margin: 0 0 8px; }
+/* Trang chính sách / hướng dẫn công khai */
+.legal-page { max-width: 760px; }
+.legal-page h2 { margin-top: 24px; font-size: 18px; }
+.legal-page li { margin-bottom: 6px; }

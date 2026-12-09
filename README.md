@@ -163,5 +163,5 @@ npm run test:concurrency
 ## Việc còn để ngỏ (TODO)
 
 - Chạy thử VNPay với tài khoản sandbox thật (gồm cả việc mở lại link thanh toán đã tạo).
-- Hoàn tiền tự động qua cổng thanh toán (hiện admin tự chuyển tiền rồi xác nhận trên web).
-- Nâng cấp các thư viện mà `npm audit` báo lỗ hổng (làm và kiểm thử riêng, không dùng `npm audit fix --force`).
+- Chạy thử lệnh hoàn tiền VNPay với tài khoản sandbox thật. Hoàn tiền tự động đã làm (commit `e8de8eb`): hủy vé, hủy chuyến, đổi vé rẻ hơn, trả thừa đều tự tạo yêu cầu hoàn và gửi cổng, lỗi thì tự thử lại; tiền mặt/chuyển khoản do nhân viên trả tay rồi xác nhận. Phần gọi API hoàn tiền VNPay viết theo tài liệu, mới kiểm bằng phản hồi giả.
+- Lỗ hổng `npm audit` còn lại ở backend: `@nestjs/core` (cần lên NestJS 11) và `glob` (qua `exceljs`), mức trung bình. Các thư viện khác đã vá (commit `5485842`).
