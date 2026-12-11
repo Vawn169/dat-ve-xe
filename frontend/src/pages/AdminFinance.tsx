@@ -25,6 +25,7 @@ interface TripProfit {
   plate: string;
   tickets: number;
   revenue: number;
+  owed: number;
   cost: number;
   profit: number;
   hasCost: boolean;
@@ -32,7 +33,7 @@ interface TripProfit {
 interface Profit {
   from: string;
   to: string;
-  totals: { trips: number; revenue: number; cost: number; profit: number; missingCost: number };
+  totals: { trips: number; revenue: number; owed: number; cost: number; profit: number; missingCost: number };
   costByCategory: Record<string, number>;
   routes: { routeId: number; route: string; trips: number; revenue: number; cost: number; profit: number; missingCost: number }[];
   trips: TripProfit[];
@@ -100,14 +101,14 @@ export function FinancePanel() {
         </div>
       </div>
       <p className="hint">
-        Tính theo ngày chuyến chạy. Doanh thu = tiền khách đã trả cho vé của chuyến, trừ mọi khoản phải hoàn lại (phí hủy vé nhà xe giữ được tính vào doanh thu). Chi phí do quản trị nhập cho từng chuyến. Tối đa 92 ngày mỗi lần xem.
+        Tính theo ngày chuyến chạy. Doanh thu = tiền đã nhận cho vé của chuyến − tiền đã hoàn xong cho khách (phí hủy vé nhà xe giữ được tính vào doanh thu; giống Tổng quan và Thống kê). Khoản hoàn chưa trả hiện riêng ở "Còn nợ khách". Chi phí do quản trị nhập cho từng chuyến. Tối đa 92 ngày mỗi lần xem.
       </p>
       {err && <Alert type="error" showIcon message={err} style={{ marginBottom: 12 }} />}
       {!d && !err && <Skeleton active />}
       {d && t && (
         <>
           <div className="kpis">
-            <Kpi icon={<DollarOutlined />} tone="green" label="Doanh thu" value={money(t.revenue)} note={`${t.trips} chuyến`} />
+            <Kpi icon={<DollarOutlined />} tone="green" label="Doanh thu" value={money(t.revenue)} note={`${t.trips} chuyến${t.owed ? ` · còn nợ khách ${money(t.owed)}` : ''}`} />
             <Kpi icon={<WalletOutlined />} tone="amber" label="Chi phí" value={money(t.cost)} />
             <Kpi icon={t.profit < 0 ? <FallOutlined /> : <RiseOutlined />} tone={t.profit < 0 ? 'rose' : 'green'} label={t.profit < 0 ? 'Lỗ' : 'Lời'} value={money(Math.abs(t.profit))} note={margin} />
             <Kpi icon={<CarOutlined />} tone={t.missingCost ? 'rose' : 'blue'} label="Chuyến chưa nhập chi phí" value={t.missingCost.toLocaleString('vi-VN')} note={t.missingCost ? 'Lời của các chuyến này đang tính như chi phí 0đ' : 'Đủ chi phí'} />

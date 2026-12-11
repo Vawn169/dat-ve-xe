@@ -128,6 +128,8 @@ export interface Booking {
   contactName: string;
   contactPhone: string;
   contactEmail?: string;
+  /** Có hành khách đã lên xe: khách không hủy/đổi được */
+  boarded?: boolean;
   canChange: boolean;
   changeRule?: string;
   cancelQuote?: { allowed: boolean; feePercent: number; fee: number; refund: number } | null;

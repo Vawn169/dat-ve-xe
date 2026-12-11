@@ -38,6 +38,7 @@ export enum ErrorCode {
   NOT_CHANGEABLE = 'NOT_CHANGEABLE',
   /** Soát vé: vé thuộc chuyến khác chuyến nhân viên đang soát */
   WRONG_TRIP = 'WRONG_TRIP',
+  CHECKIN_NOT_OPEN = 'CHECKIN_NOT_OPEN',
   REVIEW_NOT_ALLOWED = 'REVIEW_NOT_ALLOWED',
   ALREADY_CHECKED_IN = 'ALREADY_CHECKED_IN',
 }

@@ -129,6 +129,7 @@ export function MyTickets() {
                   </button>
                 ) : (
                   b.status === 'PAID' &&
+                  !b.boarded &&
                   b.trip.departAt > now && (
                     <Tooltip title={b.changeRule}>
                       <button className="btn-outline" disabled>
@@ -142,14 +143,14 @@ export function MyTickets() {
                     Đánh giá chuyến đi
                   </button>
                 )}
-                {b.status === 'PAID' && b.cancelQuote && !b.cancelQuote.allowed && b.trip.departAt > now && (
+                {b.status === 'PAID' && !b.boarded && b.cancelQuote && !b.cancelQuote.allowed && b.trip.departAt > now && (
                   <Tooltip title="Theo chính sách, vé chỉ hủy được trước giờ khởi hành ít nhất 4 giờ. Bạn có thể gửi yêu cầu hỗ trợ.">
                     <button className="btn-outline danger" disabled>
                       Hủy vé
                     </button>
                   </Tooltip>
                 )}
-                {((b.status === 'PAID' && b.cancelQuote?.allowed !== false) || b.status === 'PENDING_PAYMENT') && b.trip.departAt > now && (
+                {((b.status === 'PAID' && !b.boarded && b.cancelQuote?.allowed !== false) || b.status === 'PENDING_PAYMENT') && b.trip.departAt > now && (
                   <Popconfirm
                     title="Hủy vé này?"
                     description={

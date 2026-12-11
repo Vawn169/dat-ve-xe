@@ -5,6 +5,7 @@ import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
 import { RefundService } from './refund.service';
 import { MockPaymentProvider } from './providers/mock.provider';
+import { NoGatewayProvider } from './providers/none.provider';
 import { PAYMENT_PROVIDER, PaymentProvider } from './providers/payment-provider';
 import { VnpayProvider } from './providers/vnpay.provider';
 
@@ -21,6 +22,8 @@ import { VnpayProvider } from './providers/vnpay.provider';
         const name = config.getOrThrow<string>('PAYMENT_PROVIDER');
         const appUrl = config.get<string>('APP_URL') ?? 'http://localhost:3000';
         switch (name) {
+          case 'none':
+            return new NoGatewayProvider();
           case 'mock':
             return new MockPaymentProvider(config.getOrThrow<string>('PAYMENT_SECRET'), appUrl);
           case 'vnpay':
@@ -32,7 +35,7 @@ import { VnpayProvider } from './providers/vnpay.provider';
               config.get<string>('VNPAY_API_URL') || 'https://sandbox.vnpayment.vn/merchant_webapi/api/transaction',
             );
           default:
-            throw new Error(`PAYMENT_PROVIDER "${name}" chưa được hỗ trợ (mock | vnpay)`);
+            throw new Error(`PAYMENT_PROVIDER "${name}" chưa được hỗ trợ (mock | vnpay | none)`);
         }
       },
     },

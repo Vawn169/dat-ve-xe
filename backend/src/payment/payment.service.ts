@@ -29,6 +29,9 @@ export class PaymentService {
 
   async create(bookingCode: string, userId: number, ipAddr: string, method: 'gateway' | 'bank' = 'gateway', bankCode?: string) {
     if (method === 'bank') return this.createBank(bookingCode, userId);
+    if (this.provider.name === 'none') {
+      throw new AppException(ErrorCode.NOT_FOUND, 'Chưa bật thanh toán online, vui lòng chọn chuyển khoản', HttpStatus.NOT_FOUND);
+    }
     const code = this.provider.name === 'vnpay' ? bankCode : undefined;
     const { booking, txnRef, paymentUrl } = await this.booking.getOrCreatePayment(
       bookingCode,

@@ -457,7 +457,7 @@ export class BookingService {
 
   /** Vé PDF (F15): chủ vé, nhân viên/quản trị, hoặc người biết mã + SĐT */
   async ticketPdf(code: string, user?: AuthUser, phone?: string) {
-    const b = await this.prisma.booking.findUnique({ where: { code: code.toUpperCase() }, include: BOOKING_INCLUDE });
+    const b = await this.prisma.booking.findUnique({ where: { code: parseTicketCode(code) }, include: BOOKING_INCLUDE });
     const allowed = b && ((user && this.canManage(b, user)) || (phone && b.contactPhone === phone));
     if (!b || !allowed) throw notFound('vé');
     if (b.status !== BookingStatus.PAID) throw new AppException(ErrorCode.CONFLICT, 'Chỉ tải được vé đã thanh toán', HttpStatus.CONFLICT);
@@ -486,6 +486,10 @@ export class BookingService {
 
         if (booking.status !== BookingStatus.PAID && booking.status !== BookingStatus.NEEDS_REFUND) {
           throw new AppException(ErrorCode.BOOKING_NOT_CANCELLABLE, 'Vé ở trạng thái này không hủy được', HttpStatus.CONFLICT);
+        }
+        // Khách đã lên xe: chỉ nhân viên/quản trị hủy hoàn 100% (lỗi từ nhà xe) mới được
+        if (booking.items.some((i) => i.checkedInAt) && !(isAdmin && fullRefund)) {
+          throw new AppException(ErrorCode.BOOKING_NOT_CANCELLABLE, 'Khách đã lên xe, vé không hủy được theo chính sách', HttpStatus.CONFLICT);
         }
         const quote =
           (isAdmin && fullRefund) || booking.status === BookingStatus.NEEDS_REFUND
@@ -543,6 +547,7 @@ export class BookingService {
   async changeTrip(code: string, user: AuthUser, dto: ChangeTripDto) {
     const booking = await this.findManaged(code, user);
     if (booking.status !== BookingStatus.PAID) throw new AppException(ErrorCode.NOT_CHANGEABLE, 'Chỉ đổi được vé đã thanh toán', HttpStatus.CONFLICT);
+    if (booking.items.some((i) => i.checkedInAt)) throw new AppException(ErrorCode.NOT_CHANGEABLE, 'Khách đã lên xe, vé không đổi được', HttpStatus.CONFLICT);
     if (!canChange(booking.trip.departAt)) {
       throw new AppException(ErrorCode.NOT_CHANGEABLE, `Chỉ đổi được vé trước giờ khởi hành ít nhất ${CHANGE_MIN_HOURS} giờ`, HttpStatus.CONFLICT);
     }
@@ -560,9 +565,13 @@ export class BookingService {
     const order = new Map(dto.seatIds.map((id, i) => [id, i]));
     newSeats.sort((a, b) => (order.get(a.seatId) ?? 0) - (order.get(b.seatId) ?? 0));
     const oldSubtotal = booking.items.reduce((s, i) => s + i.price, 0);
+    const oldTotal = booking.totalAmount;
     const fare = segmentFare(newTrip.basePrice, newTrip.route.stops, booking.pickupStopId, booking.dropoffStopId);
     const newPrices = newSeats.map((ts) => fare + ts.seat.priceExtra);
     const newSubtotal = newPrices.reduce((a, b) => a + b, 0);
+    // Giữ nguyên số tiền đã được giảm (không vượt giá mới); khách được hoàn đúng phần tổng tiền giảm đi
+    const newDiscount = Math.min(booking.discountAmount, newSubtotal);
+    const newTotal = newSubtotal - newDiscount;
     if (newSubtotal > oldSubtotal) {
       throw new AppException(ErrorCode.NOT_CHANGEABLE, 'Ghế hoặc chuyến mới đắt hơn vé cũ. Bản hiện tại chỉ hỗ trợ đổi sang chỗ cùng giá hoặc rẻ hơn.');
     }
@@ -596,14 +605,17 @@ export class BookingService {
             age: booking.items[i]?.age,
           })),
         });
-        const queued = await this.queueRefund(tx, booking.id, oldSubtotal - newSubtotal, RefundReason.CHANGE_TRIP);
+        const diff = oldTotal - newTotal;
+        const queued = await this.queueRefund(tx, booking.id, diff, RefundReason.CHANGE_TRIP);
         await tx.booking.update({
           where: { id: booking.id },
           data: {
             tripId: dto.tripId,
             changedFromTripId: oldTripId,
             reminderSentAt: null,
-            refundAmount: oldSubtotal > newSubtotal ? (booking.refundAmount ?? 0) + (queued || oldSubtotal - newSubtotal) : booking.refundAmount,
+            totalAmount: newTotal,
+            discountAmount: newDiscount,
+            refundAmount: diff > 0 ? (booking.refundAmount ?? 0) + (queued || diff) : booking.refundAmount,
           },
         });
         await refreshSeats(tx, booking.items.map((i) => i.tripSeatId));
@@ -623,7 +635,7 @@ export class BookingService {
 
   /** Đánh giá chuyến đi (F20): chỉ vé đã thanh toán, chuyến đã đến nơi, mỗi vé 1 lần */
   async review(code: string, user: AuthUser, dto: ReviewDto) {
-    const b = await this.prisma.booking.findUnique({ where: { code }, include: { trip: true, review: true } });
+    const b = await this.prisma.booking.findUnique({ where: { code: parseTicketCode(code) }, include: { trip: true, review: true } });
     if (!b || b.userId !== user.id) throw notFound('vé');
     if (b.status !== BookingStatus.PAID || b.trip.arriveAt > new Date()) {
       throw new AppException(ErrorCode.REVIEW_NOT_ALLOWED, 'Chỉ đánh giá được sau khi chuyến đi kết thúc', HttpStatus.CONFLICT);
@@ -662,12 +674,12 @@ export class BookingService {
     };
   }
 
-  async checkin(raw: string, tripId?: number) {
+  async checkin(raw: string, tripId: number) {
     const code = parseTicketCode(raw);
     const b = await this.prisma.booking.findUnique({ where: { code }, include: BOOKING_INCLUDE });
     if (!b) throw notFound(`vé ${code}`);
     // Quét nhầm vé của chuyến khác: không ghi lên xe, báo chuyến thật của vé để nhân viên hướng dẫn khách
-    if (tripId !== undefined && b.tripId !== tripId) {
+    if (b.tripId !== tripId) {
       const route = `${b.trip.route.originCity} → ${b.trip.route.destinationCity}`;
       throw new AppException(ErrorCode.WRONG_TRIP, `Vé ${code} thuộc chuyến khác: ${route} lúc ${vnTime(b.trip.departAt)} ${vnDate(b.trip.departAt)}`, HttpStatus.CONFLICT, {
         code,
@@ -675,6 +687,10 @@ export class BookingService {
       });
     }
     if (b.status !== BookingStatus.PAID) throw new AppException(ErrorCode.CONFLICT, `Vé ${code} không ở trạng thái đã thanh toán`, HttpStatus.CONFLICT);
+    // Chỉ soát trong ngày xe chạy (theo giờ Việt Nam)
+    if (vnDate(b.trip.departAt) !== vnDate(new Date())) {
+      throw new AppException(ErrorCode.CHECKIN_NOT_OPEN, `Vé ${code} là của chuyến ${vnTime(b.trip.departAt)} ngày ${vnDate(b.trip.departAt)}, chỉ soát được trong ngày xe chạy`, HttpStatus.CONFLICT);
+    }
     const already = b.items.every((i) => i.checkedInAt);
     if (!already) await this.prisma.bookingItem.updateMany({ where: { bookingId: b.id, checkedInAt: null }, data: { checkedInAt: new Date() } });
     return { alreadyCheckedIn: already, ticket: this.view(await this.prisma.booking.findUniqueOrThrow({ where: { id: b.id }, include: BOOKING_INCLUDE })) };
@@ -782,7 +798,7 @@ export class BookingService {
     /** Link cũ chỉ dùng lại khi đúng kiểu thanh toán (ví dụ VNPay QR khác VNPay thẻ) */
     sameKind: (paymentUrl: string) => boolean = () => true,
   ) {
-    const found = await this.prisma.booking.findUnique({ where: { code } });
+    const found = await this.prisma.booking.findUnique({ where: { code: parseTicketCode(code) } });
     if (!found || found.userId !== userId) throw notFound('vé');
     return this.prisma.$transaction(
       async (tx) => {
@@ -864,7 +880,7 @@ export class BookingService {
   // ---------------- Hàm phụ ----------------
 
   private async findManaged(code: string, user: AuthUser) {
-    const booking = await this.prisma.booking.findUnique({ where: { code }, include: BOOKING_INCLUDE });
+    const booking = await this.prisma.booking.findUnique({ where: { code: parseTicketCode(code) }, include: BOOKING_INCLUDE });
     if (!booking || !this.canManage(booking, user)) throw notFound('vé'); // không tiết lộ vé của người khác có tồn tại
     return booking;
   }
@@ -949,10 +965,11 @@ export class BookingService {
       contactName: b.contactName,
       contactPhone: publicView ? maskPhone(b.contactPhone) : b.contactPhone,
       contactEmail: publicView ? undefined : b.contactEmail,
-      canChange: b.status === BookingStatus.PAID && canChange(b.trip.departAt, now),
+      boarded: b.items.some((i) => i.checkedInAt),
+      canChange: b.status === BookingStatus.PAID && !b.items.some((i) => i.checkedInAt) && canChange(b.trip.departAt, now),
       changeRule: `Chỉ đổi được vé đã thanh toán, trước giờ khởi hành ít nhất ${CHANGE_MIN_HOURS} giờ, sang chuyến cùng tuyến`,
       // Phí hủy và tiền hoàn nếu hủy ngay lúc này (để hiện trong hộp xác nhận trước khi hủy)
-      cancelQuote: !publicView && b.status === BookingStatus.PAID && b.trip.departAt > now ? quoteCancel(b.totalAmount, b.trip.departAt, now) : null,
+      cancelQuote: !publicView && b.status === BookingStatus.PAID && b.trip.departAt > now && !b.items.some((i) => i.checkedInAt) ? quoteCancel(b.totalAmount, b.trip.departAt, now) : null,
       canReview: !publicView && b.status === BookingStatus.PAID && b.trip.arriveAt <= now && !b.review,
       review: b.review ? { rating: b.review.rating, comment: b.review.comment } : null,
       trip: {

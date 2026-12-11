@@ -307,17 +307,25 @@ const pickFirstOption = async (page, selectId) => {
       await clickText(s, '.ash-side nav button', 'Soát vé');
       await s.waitForSelector('#checkin-code', { timeout: 5000 });
       check('Bấm menu bên trái để chuyển mục', s.url().includes('muc=soat-ve'), s.url());
+      // Soát vé thành công (đúng chuyến, trong ngày chạy) do test tích hợp soat-ve kiểm; ở đây kiểm luồng trên giao diện
+      // Chưa chọn chuyến, nhập mã: tự tìm và chọn chuyến của vé (vé quầy là chuyến ngày mai)
       await s.type('#checkin-code', `DVX|${staffCode}`);
       await clickText(s, '.checkin-box button', 'Xác nhận');
       await s.waitForSelector('.checkin-box .ant-alert', { timeout: 6000 });
-      check('F24 Soát vé bằng nội dung QR', (await s.$('.checkin-box .ant-alert-success')) != null, await text(s, '.checkin-box .ant-alert'));
+      await sleep(1500);
+      check(
+        'F24 Chưa chọn chuyến: nhập mã vé thì tự chọn đúng chuyến của vé',
+        (await text(s, '.checkin-box .ant-alert')).includes('Đã chọn chuyến này') && (await s.$('.card h3')) != null && (await text(s, 'body')).includes('Danh sách hành khách'),
+        await text(s, '.checkin-box .ant-alert'),
+      );
+      // Bấm xác nhận: vé chuyến ngày mai bị từ chối vì chưa tới ngày xe chạy
       await clickText(s, '.checkin-box button', 'Xác nhận');
-      await s.type('#checkin-code', staffCode);
-      await clickText(s, '.checkin-box button', 'Xác nhận');
-      await sleep(1000);
-      check('F24 Soát lại vé đã soát thì cảnh báo', (await text(s, '.checkin-box .ant-alert')).includes('ĐÃ SOÁT'));
-      await pickFirstOption(s, 'check-trip');
-      await sleep(1000);
+      await sleep(1200);
+      check(
+        'F24 Vé chuyến ngày mai: chưa tới ngày xe chạy thì không soát',
+        (await s.$('.checkin-box .ant-alert-warning')) != null && (await text(s, '.checkin-box .ant-alert')).includes('trong ngày xe chạy'),
+        await text(s, '.checkin-box .ant-alert'),
+      );
       await shot(s, '16_soat_ve.png');
     });
     await step('Nhân viên tìm mã vé', async () => {
@@ -340,7 +348,7 @@ const pickFirstOption = async (page, selectId) => {
       await sleep(800);
       const adminMenu = await a.$$eval('.ash-side nav button', (els) => els.length);
       check('Admin đăng nhập → tự sang trang quản trị riêng, không còn đầu trang của khách', a.url().includes('/quan-tri') && !(await a.$('.site-header')), a.url());
-      check('Admin thấy đủ 17 mục trong menu', adminMenu === 17, `${adminMenu} mục`);
+      check('Admin thấy đủ 18 mục trong menu', adminMenu === 18, `${adminMenu} mục`);
       check('Tổng quan: 4 chỉ số + biểu đồ doanh thu 7 ngày', (await a.$$('.kpi')).length === 4 && (await a.$('.bar-chart svg')));
       check('Tổng quan: bảng chuyến sắp khởi hành và khung Việc cần xử lý', (await text(a, '.admin-main')).includes('Chuyến sắp khởi hành') && (await text(a, '.admin-main')).includes('Việc cần xử lý'));
       const bars = await a.$$('.bar-chart .bar');
@@ -500,6 +508,15 @@ const pickFirstOption = async (page, selectId) => {
         check('Lời/lỗ: thêm khoản chi cho chuyến, hiện tổng chi', dr.includes('150.000') && dr.includes('Tổng chi'));
         await shot(a, '38_loi_lo_chi_phi.png', false);
       }
+    });
+    await step('Đối soát cuối ngày', async () => {
+      await a.goto(`${BASE}/quan-tri?muc=doi-soat`, { waitUntil: 'networkidle0' });
+      await a.waitForSelector('.kpi', { timeout: 10000 });
+      await sleep(500);
+      const body = await text(a, '.admin-main');
+      // Vé bán tại quầy ở bước trước (nhân viên thu tiền mặt hôm nay) phải hiện trong bảng theo nhân viên
+      check('Đối soát: tiền vào trong ngày, tiền mặt theo nhân viên, còn nợ khách', body.includes('Tiền vào trong ngày') && body.includes('Tiền mặt phải nộp') && body.includes('Nhân viên bán vé') && body.includes('Còn nợ khách'), body.slice(0, 200));
+      await shot(a, '39_doi_soat.png', false);
     });
     await step('Về trang khách', async () => {
       await a.goto(`${BASE}/quan-tri`, { waitUntil: 'networkidle0' });

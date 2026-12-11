@@ -13,3 +13,6 @@ coverage/
 
 # Ghi chú bàn giao nội bộ, không đưa lên GitHub
 BAN-GIAO.md
+
+# Mật khẩu database/Redis khi chạy thật
+deploy/db.env

@@ -1,3 +1,5 @@
+import { bankFromEnv } from '../payment/bank-transfer';
+
 const REQUIRED = ['DATABASE_URL', 'REDIS_URL', 'JWT_SECRET', 'PAYMENT_SECRET', 'CHATBOT_TOOL_KEY', 'PAYMENT_PROVIDER'] as const;
 
 /** Các khóa bí mật: ai biết được là giả được token admin, chữ ký thanh toán hoặc gọi API của chatbot */
@@ -32,6 +34,15 @@ export function validateEnv(config: Record<string, unknown>) {
   }
   if (new Set(SECRET_KEYS.map((k) => config[k])).size !== SECRET_KEYS.length) {
     throw new Error(`${SECRET_KEYS.join(', ')} phải khác nhau. Chạy "npm run secrets -- --force" để tạo lại.`);
+  }
+
+  const providers = ['mock', 'vnpay', 'none'];
+  if (!providers.includes(String(config.PAYMENT_PROVIDER))) {
+    throw new Error(`PAYMENT_PROVIDER phải là một trong: ${providers.join(', ')}.`);
+  }
+  // Không có cổng online thì chuyển khoản là cách thanh toán online duy nhất: phải có tài khoản ngân hàng hợp lệ
+  if (config.PAYMENT_PROVIDER === 'none' && !bankFromEnv((k) => (config[k] == null ? undefined : String(config[k])))) {
+    throw new Error('PAYMENT_PROVIDER=none cần tài khoản nhận chuyển khoản: điền đủ BANK_BIN (6 số), BANK_ACCOUNT_NO, BANK_ACCOUNT_NAME, BANK_NAME.');
   }
 
   // Cổng giả lập cho phép bấm "thanh toán thành công" mà không mất tiền: không để lọt lên bản công khai

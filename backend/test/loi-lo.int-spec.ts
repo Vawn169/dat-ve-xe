@@ -7,7 +7,7 @@ afterAll(stop);
 const ymd = (d: Date) => new Date(d.getTime() + 7 * 3_600_000).toISOString().slice(0, 10);
 
 describe('Chi phí chuyến và lời/lỗ', () => {
-  it('doanh thu = tiền thực nhận trừ tiền phải hoàn; lời = doanh thu − chi phí', async () => {
+  it('doanh thu = tiền thực nhận trừ tiền đã hoàn xong; lời = doanh thu − chi phí', async () => {
     const admin = await newUser('ADMIN');
     const t = await newTrip();
     const u = await newUser();

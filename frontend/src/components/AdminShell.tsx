@@ -4,6 +4,7 @@ import {
   BankOutlined,
   BarChartOutlined,
   BellOutlined,
+  CalculatorOutlined,
   CarOutlined,
   CommentOutlined,
   CustomerServiceOutlined,
@@ -36,6 +37,7 @@ import { BusesPanel, RoutesPanel, TripsPanel } from '../pages/Admin';
 import { AuditPanel, BookingsPanel, ChatsPanel, CouponsPanel, KbPanel, MailsPanel, SupportPanel, UsersPanel } from '../pages/AdminData';
 import { OverviewPanel } from '../pages/AdminOverview';
 import { FinancePanel } from '../pages/AdminFinance';
+import { ReconcilePanel } from '../pages/AdminReconcile';
 import { StatsPanel } from '../pages/AdminStats';
 import { BankConfirm, CheckIn, CounterSale } from '../pages/Staff';
 import type { BookingStatus, Role } from '../types';
@@ -67,6 +69,7 @@ const SECTIONS: Section[] = [
   { group: 'Tổng quan', key: 'tong-quan', label: 'Tổng quan', icon: <DashboardOutlined />, roles: A, el: () => <OverviewPanel /> },
   { group: 'Tổng quan', key: 'thong-ke', label: 'Thống kê', icon: <BarChartOutlined />, roles: A, el: () => <StatsPanel /> },
   { group: 'Tổng quan', key: 'loi-lo', label: 'Chi phí & lời/lỗ', icon: <WalletOutlined />, roles: A, el: () => <FinancePanel /> },
+  { group: 'Tổng quan', key: 'doi-soat', label: 'Đối soát cuối ngày', icon: <CalculatorOutlined />, roles: A, el: () => <ReconcilePanel /> },
   { group: 'Vận hành', key: 'chuyen', label: 'Chuyến & lịch chạy', icon: <ScheduleOutlined />, roles: A, el: () => <TripsPanel /> },
   { group: 'Vận hành', key: 'tuyen', label: 'Tuyến & điểm đón', icon: <NodeIndexOutlined />, roles: A, el: () => <RoutesPanel /> },
   { group: 'Vận hành', key: 'xe', label: 'Xe & sơ đồ ghế', icon: <CarOutlined />, roles: A, el: () => <BusesPanel /> },

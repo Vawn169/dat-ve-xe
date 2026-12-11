@@ -16,7 +16,10 @@ interface Totals {
   tickets: number;
   occupancy: number;
   cancelled: number;
+  /** Đã hoàn xong cho khách */
   refunded: number;
+  /** Còn nợ khách: phải hoàn nhưng chưa trả xong */
+  owed: number;
   cancelRate: number;
 }
 interface Group {
@@ -34,7 +37,7 @@ interface Stats extends Totals {
   byOperator: Group[];
   byProvider: Group[];
   byChannel: Group[];
-  tripRows: { id: number; departAt: string; route: string; busType: string; status: string; sold: number; total: number; occupancy: number }[];
+  tripRows: { id: number; departAt: string; route: string; busType: string; status: string; sold: number; total: number; occupancy: number; revenue: number; owed: number }[];
 }
 
 const CHANNEL: Record<string, string> = { WEB: 'Website', APP: 'Ứng dụng', COUNTER: 'Tại quầy' };
@@ -111,7 +114,7 @@ export function StatsPanel() {
         </button>
       </div>
       <p className="hint">
-        Tính theo ngày khởi hành của chuyến. Doanh thu chỉ gồm đơn đã thanh toán và đã trừ giảm giá.{' '}
+        Tính theo ngày khởi hành của chuyến. Doanh thu = tiền đã nhận − tiền đã hoàn xong (gồm phí hủy nhà xe giữ lại; giống Tổng quan và Lời/lỗ).{' '}
         {p ? `So với kỳ trước: ${dmy(p.from)} – ${dmy(p.to)}.` : s ? 'Khoảng ngày này chưa kết thúc nên không so sánh với kỳ trước.' : ''} Dữ liệu là dữ liệu mẫu.
       </p>
       {err && <Alert type="error" showIcon message={err} />}
@@ -124,7 +127,7 @@ export function StatsPanel() {
             <Kpi icon={<PieChartOutlined />} tone="amber" label="Lấp đầy trung bình" value={`${s.occupancy.toLocaleString('vi-VN')}%`} note={p && !p.trips ? 'Kỳ trước không có chuyến' : p ? <Delta now={s.occupancy} before={p.occupancy} label="kỳ trước" unit="điểm" /> : `${s.trips} chuyến`} />
             <Kpi icon={<CarOutlined />} tone="blue" label="Số chuyến" value={s.trips.toLocaleString('vi-VN')} note={`${s.bookings} đơn đã thanh toán`} />
             <Kpi icon={<PercentageOutlined />} tone="amber" label="Đã giảm giá" value={money(s.discount)} note={s.bookings ? `Giá trị đơn trung bình ${money(Math.round(s.revenue / s.bookings))}` : undefined} />
-            <Kpi icon={<RollbackOutlined />} tone="rose" label="Tỉ lệ hủy sau thanh toán" value={`${s.cancelRate.toLocaleString('vi-VN')}%`} note={`${s.cancelled} đơn · hoàn ${money(s.refunded)}`} />
+            <Kpi icon={<RollbackOutlined />} tone="rose" label="Tỉ lệ hủy sau thanh toán" value={`${s.cancelRate.toLocaleString('vi-VN')}%`} note={`${s.cancelled} đơn · đã hoàn ${money(s.refunded)}${s.owed ? ` · còn nợ khách ${money(s.owed)}` : ''}`} />
           </div>
           <section className="card">
             <h3 className="chart-title">Doanh thu theo ngày</h3>
@@ -181,6 +184,8 @@ export function StatsPanel() {
                   { title: 'Loại xe', dataIndex: 'busType' },
                   { title: 'Đã bán', render: (_, t) => `${t.sold}/${t.total}`, align: 'right' },
                   { title: 'Lấp đầy', dataIndex: 'occupancy', align: 'right', render: (v: number) => `${v.toLocaleString('vi-VN')}%`, sorter: (a, b) => a.occupancy - b.occupancy },
+                  { title: 'Doanh thu', dataIndex: 'revenue', align: 'right', render: money, sorter: (a, b) => a.revenue - b.revenue },
+                  { title: 'Còn nợ khách', dataIndex: 'owed', align: 'right', render: (v: number) => (v ? money(v) : '—') },
                 ]}
               />
             )}

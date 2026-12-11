@@ -26,12 +26,12 @@ describe('Thống kê', () => {
       await db.trip.update({ where: { id: t.id }, data: { departAt: new Date(day.getTime() + (hour - 7) * 36e5) } });
     }
     const s = (await call('GET', `/admin/stats?from=${ymd(day)}&to=${ymd(day)}`, undefined, admin.token)).data;
-    expect(s.byDay).toEqual([{ day: ymd(day), revenue: 300_000, bookings: 3, tickets: 3 }]);
+    expect(s.byDay).toEqual([{ day: ymd(day), revenue: 300_000, owed: 0, bookings: 3, tickets: 3 }]);
     expect(s).toMatchObject({ revenue: 300_000, bookings: 3, tickets: 3, trips: 3 });
     await newTrip();
   });
 
-  it('tổng theo ngày, tuyến, nhà xe, phương thức, kênh bán đều bằng doanh thu (đã trừ giảm giá); có so sánh kỳ trước, đơn hủy', async () => {
+  it('tổng theo ngày, tuyến, nhà xe, phương thức, kênh bán đều bằng doanh thu (tiền nhận − đã hoàn xong, gồm phí hủy); có so sánh kỳ trước, đơn hủy', async () => {
     const admin = await newUser('ADMIN');
     const staff = await newUser('STAFF');
     const u = await newUser();
@@ -56,10 +56,14 @@ describe('Thống kê', () => {
 
     const path = `?from=${ymd(day)}&to=${ymd(day)}`;
     const s = (await call('GET', `/admin/stats${path}`, undefined, admin.token)).data;
-    expect(s).toMatchObject({ revenue: 180_000, discount: 20_000, bookings: 2, tickets: 2, cancelled: 1, refunded: 90_000, cancelRate: 33.3, occupancy: 2.5 });
-    for (const k of ['byDay', 'byRoute', 'byOperator', 'byProvider', 'byChannel']) expect([k, sum(s[k])]).toEqual([k, 180_000]);
-    expect(s.byProvider.map((x: any) => [x.name, x.revenue])).toEqual([['cash', 100_000], ['mock', 80_000]]);
-    expect(s.byChannel.map((x: any) => x.name)).toEqual(['COUNTER', 'WEB']);
+    // Nhận: 80.000 (mã giảm 20.000) + 100.000 (vé đã hủy, khoản hoàn 90.000 chưa trả xong) + 100.000 tiền mặt
+    expect(s).toMatchObject({ revenue: 280_000, refunded: 0, owed: 90_000, discount: 20_000, bookings: 2, tickets: 2, cancelled: 1, cancelRate: 33.3, occupancy: 2.5 });
+    for (const k of ['byDay', 'byRoute', 'byOperator', 'byProvider', 'byChannel']) expect([k, sum(s[k])]).toEqual([k, 280_000]);
+    expect(s.byProvider.map((x: any) => [x.name, x.revenue])).toEqual([['mock', 180_000], ['cash', 100_000]]);
+    expect(s.byChannel.map((x: any) => x.name)).toEqual(['WEB', 'COUNTER']);
+    // Hoàn xong 90.000 thì doanh thu còn 190.000 (nhà xe giữ phí hủy 10.000)
+    await db.refund.updateMany({ where: { booking: { code: cancelled.code } }, data: { status: 'SUCCESS', processedAt: new Date() } });
+    expect((await call('GET', `/admin/stats${path}`, undefined, admin.token)).data).toMatchObject({ revenue: 190_000, refunded: 90_000, owed: 0 });
     expect(s.previous).toMatchObject({ revenue: 100_000, trips: 1, bookings: 1, from: ymd(at(-1)), to: ymd(at(-1)) });
 
     const r = await fetch(`${process.env.TEST_BASE}/admin/stats/export${path}`, { headers: { Authorization: `Bearer ${admin.token}` } });
@@ -67,7 +71,7 @@ describe('Thống kê', () => {
     await wb.xlsx.load((await r.arrayBuffer()) as any);
     expect(wb.worksheets.map((w) => w.name)).toEqual(expect.arrayContaining(['Theo ngày', 'Theo nhà xe', 'Theo phương thức', 'Theo kênh bán']));
     expect(wb.getWorksheet('Theo ngày')!.getRow(2).getCell(1).value).toBe(ymd(day));
-    expect(wb.getWorksheet('Theo phương thức')!.getRow(2).getCell(1).value).toBe('Tiền mặt');
+    expect(wb.getWorksheet('Theo phương thức')!.getRow(2).getCell(1).value).toBe('Tiền mặt'); // sau khi hoàn: tiền mặt 100.000 > cổng 90.000
     await newTrip();
   });
 
@@ -79,11 +83,12 @@ describe('Thống kê', () => {
 });
 
 describe('Tổng quan', () => {
-  it('doanh thu hôm nay theo ngày thanh toán, bỏ đơn đã hủy và khoản trả trùng; việc cần xử lý tăng đúng', async () => {
+  it('doanh thu hôm nay theo ngày xe chạy (tiền nhận − đã hoàn xong), còn nợ khách, tiền thu trong ngày; việc cần xử lý tăng đúng', async () => {
     const admin = await newUser('ADMIN');
     const u = await newUser();
     const get = async () => (await call('GET', '/admin/overview', undefined, admin.token)).data;
     const a = await get();
+    const run = await newTrip();
 
     const b1 = (await book(u.token)).data;
     const p1 = await link(b1.code, u.token);
@@ -97,11 +102,15 @@ describe('Tổng quan', () => {
     await call('POST', '/support', { subject: 'Cần hỗ trợ', message: 'Nội dung cần hỗ trợ' }, u.token);
     const soon = await newTrip();
     await db.trip.update({ where: { id: soon.id }, data: { departAt: new Date(Date.now() + 36e5) } });
+    // Chuyến của các đơn trên chạy hôm nay
+    await db.trip.update({ where: { id: run.id }, data: { departAt: new Date(), arriveAt: new Date(Date.now() + 72e5) } });
 
     const z = await get();
-    expect(z.sales.today.revenue - a.sales.today.revenue).toBe(100_000);
+    // Nhận 300.000 (vé, khoản trả trùng, vé đã hủy); chưa hoàn xong khoản nào nên còn nợ khách 100.000 + 90.000
+    expect(z.sales.today.revenue - a.sales.today.revenue).toBe(300_000);
+    expect(z.sales.today.owed - a.sales.today.owed).toBe(190_000);
     expect(z.sales.today.tickets - a.sales.today.tickets).toBe(1);
-    expect(z.sales.month.revenue - a.sales.month.revenue).toBe(100_000);
+    expect(z.cashToday.received - a.cashToday.received).toBe(300_000);
     // Khoản trả trùng qua cổng được hoàn tự động nên không nằm trong việc cần người xử lý; đơn hủy cũng vậy
     expect(z.todo.refundDue - a.todo.refundDue).toBe(0);
     expect(await db.refund.count({ where: { booking: { code: { in: [b1.code, b2.code] } }, status: 'PENDING' } })).toBe(2);

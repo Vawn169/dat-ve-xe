@@ -10,12 +10,14 @@ import { errMsg } from './Admin';
 
 interface Sales {
   revenue: number;
+  owed: number;
   bookings: number;
   tickets: number;
 }
 interface Overview {
   today: string;
   sales: { today: Sales; yesterday: Sales; month: Sales };
+  cashToday: { received: number; refunded: number };
   tripsToday: number;
   runningNow: number;
   occupancyToday: number;
@@ -70,15 +72,18 @@ export function OverviewPanel() {
   return (
     <div>
       <div className="toolbar">
-        <span className="hint">Doanh thu bán tính theo ngày thanh toán, không gồm đơn đã hủy. Số liệu tự cập nhật mỗi phút.</span>
+        <span className="hint">
+          Doanh thu = tiền đã nhận − tiền đã hoàn xong, tính theo ngày xe chạy (giống trang Thống kê và Lời/lỗ). Tiền vào két hôm nay {money(d.cashToday.received)}, đã hoàn ra {money(d.cashToday.refunded)}
+          {today.owed > 0 && <>, chuyến hôm nay còn nợ khách {money(today.owed)}</>}. Số liệu tự cập nhật mỗi phút.
+        </span>
         <button className="btn-ghost" onClick={load} disabled={loading}>
           <ReloadOutlined spin={loading} /> Làm mới
         </button>
       </div>
       {err && <Alert type="warning" showIcon message={`${err}. Đang hiện số liệu của lần tải trước.`} style={{ marginBottom: 12 }} />}
       <div className="kpis">
-        <Kpi icon={<DollarOutlined />} tone="green" label="Doanh thu bán hôm nay" value={money(today.revenue)} note={<Delta now={today.revenue} before={yesterday.revenue} label="cả ngày hôm qua" />} />
-        <Kpi icon={<TagsOutlined />} tone="blue" label="Vé bán hôm nay" value={today.tickets.toLocaleString('vi-VN')} note={`${today.bookings} đơn · hôm qua ${yesterday.tickets} vé`} />
+        <Kpi icon={<DollarOutlined />} tone="green" label="Doanh thu chuyến hôm nay" value={money(today.revenue)} note={<Delta now={today.revenue} before={yesterday.revenue} label="cả ngày hôm qua" />} />
+        <Kpi icon={<TagsOutlined />} tone="blue" label="Vé chuyến hôm nay" value={today.tickets.toLocaleString('vi-VN')} note={`${today.bookings} đơn · hôm qua ${yesterday.tickets} vé`} />
         <Kpi icon={<CarOutlined />} tone="amber" label="Chuyến đang chạy" value={d.runningNow.toLocaleString('vi-VN')} note={`${d.tripsToday} chuyến chạy hôm nay · tháng này ${money(month.revenue)}`} />
         <Kpi
           icon={<PieChartOutlined />}

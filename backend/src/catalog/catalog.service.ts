@@ -1,6 +1,8 @@
 import { resolveCities } from '../common/cities';
 import { BOOKING_CUTOFF_MINUTES, pickupDeadline, tripDeadline } from '../common/booking-cutoff';
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Cron } from '@nestjs/schedule';
 import { Prisma, StopType, TripSeatStatus, TripStatus } from '@prisma/client';
 import { segmentFare, soldOverlap } from '../booking/segment';
 import { AppException, ErrorCode, notFound } from '../common/errors';
@@ -19,8 +21,30 @@ import {
 import { generateSeats, vnDayRange } from './seat-layout.util';
 
 @Injectable()
-export class CatalogService {
-  constructor(private readonly prisma: PrismaService) {}
+export class CatalogService implements OnApplicationBootstrap {
+  private readonly logger = new Logger(CatalogService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+  ) {}
+
+  /** Khởi động server cũng bổ sung chuyến (máy chủ tắt qua đêm thì không lỡ lượt chạy lúc 0 giờ) */
+  onApplicationBootstrap() {
+    void this.autoGenerateTrips().catch((e) => this.logger.error(`Tự tạo chuyến lỗi: ${(e as Error).message}`));
+  }
+
+  /**
+   * Mỗi ngày 00:15 giờ Việt Nam: tạo chuyến từ lịch chạy cho đủ AUTO_TRIP_DAYS ngày tới (mặc định 14, 0 = tắt).
+   * Chuyến đã có (kể cả đã hủy) thì bỏ qua, nên không bao giờ tạo trùng.
+   */
+  @Cron('15 0 * * *', { timeZone: 'Asia/Ho_Chi_Minh' })
+  async autoGenerateTrips(days = Number(this.config.get('AUTO_TRIP_DAYS') ?? 14)) {
+    if (!(days > 0)) return null;
+    const r = await this.generateTrips(Math.min(days, 60));
+    if (r.created) this.logger.log(`Tự tạo ${r.created} chuyến từ ${r.schedules} lịch chạy cho ${days} ngày tới`);
+    return r;
+  }
 
   /** Mô hình 1 nhà xe: nếu không truyền operatorId thì dùng nhà xe đầu tiên. */
   private async operatorId(given?: number): Promise<number> {

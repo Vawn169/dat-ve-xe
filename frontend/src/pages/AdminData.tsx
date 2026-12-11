@@ -199,7 +199,7 @@ function BookingDetail({ b, onChanged }: { b: Booking; onChanged: () => void }) 
 
   const cancel = async () => {
     try {
-      const r = await api<Booking>(`/bookings/${b.code}/cancel`, { method: 'POST', body: { fullRefund: full } });
+      const r = await api<Booking>(`/bookings/${b.code}/cancel`, { method: 'POST', body: { fullRefund: full || mustFull } });
       message.success(`Đã hủy ${b.code}${r.refundAmount != null ? `, hoàn ${money(r.refundAmount)}` : ''}`);
       onChanged();
     } catch (e) {
@@ -208,6 +208,8 @@ function BookingDetail({ b, onChanged }: { b: Booking; onChanged: () => void }) 
   };
   const canCancel = b.status === 'PAID' || b.status === 'PENDING_PAYMENT' || b.status === 'NEEDS_REFUND';
   const checked = b.seats.filter((x) => x.checkedIn).length;
+  // Khách đã lên xe: chỉ hủy được khi hoàn 100% (lỗi từ nhà xe)
+  const mustFull = b.status === 'PAID' && checked > 0;
 
   return (
     <div className="detail-pane">
@@ -288,13 +290,13 @@ function BookingDetail({ b, onChanged }: { b: Booking; onChanged: () => void }) 
       {canCancel && (
         <div className="dp-actions">
           {b.status === 'PAID' && (
-            <Checkbox checked={full} onChange={(e) => setFull(e.target.checked)}>
-              Hoàn 100% (lỗi từ nhà xe)
+            <Checkbox checked={full || mustFull} disabled={mustFull} onChange={(e) => setFull(e.target.checked)}>
+              {mustFull ? 'Khách đã lên xe: chỉ hủy được khi hoàn 100% (lỗi từ nhà xe)' : 'Hoàn 100% (lỗi từ nhà xe)'}
             </Checkbox>
           )}
           <Popconfirm
             title={`Hủy vé ${b.code}?`}
-            description={b.status === 'PENDING_PAYMENT' ? 'Đơn chưa thanh toán, không phải hoàn tiền.' : full || b.status === 'NEEDS_REFUND' ? 'Hoàn toàn bộ tiền cho khách.' : 'Hoàn theo chính sách hủy.'}
+            description={b.status === 'PENDING_PAYMENT' ? 'Đơn chưa thanh toán, không phải hoàn tiền.' : full || mustFull || b.status === 'NEEDS_REFUND' ? 'Hoàn toàn bộ tiền cho khách.' : 'Hoàn theo chính sách hủy.'}
             okText="Hủy vé"
             cancelText="Không"
             onConfirm={cancel}

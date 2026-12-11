@@ -17,6 +17,8 @@ Object.assign(process.env, {
   DISABLE_THROTTLE: 'true',
   // Hoàn tiền chỉ chạy khi kiểm thử gọi RefundService.processDue (không chạy ngầm làm kết quả lúc có lúc không)
   REFUND_AUTO: 'false',
+  // Không tự tạo chuyến khi khởi động (kiểm thử gọi CatalogService.autoGenerateTrips trực tiếp)
+  AUTO_TRIP_DAYS: '0',
   APP_URL: 'http://localhost:3000',
   FRONTEND_URL: 'http://localhost:5173',
   // Không gọi dịch vụ ngoài khi kiểm thử

@@ -41,4 +41,15 @@ describe('Kiểm tra cấu hình khi khởi động', () => {
     expect(validateEnv({ ...base, ...extra, ALLOW_PUBLIC_MOCK_PAYMENT: 'true' })).toBeTruthy();
     expect(validateEnv({ ...base, ...extra, PAYMENT_PROVIDER: 'vnpay' })).toBeTruthy();
   });
+
+  it('PAYMENT_PROVIDER=none (chỉ chuyển khoản + tiền mặt): bắt buộc cấu hình tài khoản ngân hàng, chạy được trên bản công khai', () => {
+    const bank = { BANK_BIN: '970436', BANK_ACCOUNT_NO: '0123456789', BANK_ACCOUNT_NAME: 'NHA XE', BANK_NAME: 'Vietcombank' };
+    expect(() => validateEnv({ ...base, PAYMENT_PROVIDER: 'none', NODE_ENV: 'production' })).toThrow('BANK_');
+    expect(() => validateEnv({ ...base, PAYMENT_PROVIDER: 'none', ...bank, BANK_BIN: '12' })).toThrow('BANK_');
+    expect(validateEnv({ ...base, PAYMENT_PROVIDER: 'none', NODE_ENV: 'production', ...bank })).toBeTruthy();
+  });
+
+  it('PAYMENT_PROVIDER lạ thì báo ngay khi khởi động', () => {
+    expect(() => validateEnv({ ...base, PAYMENT_PROVIDER: 'momo' })).toThrow('PAYMENT_PROVIDER');
+  });
 });

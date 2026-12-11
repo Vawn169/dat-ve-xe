@@ -8,6 +8,7 @@ import type { Response } from 'express';
 import { AuthUser, CurrentUser, Roles } from '../common/decorators/auth.decorators';
 import { AppException, ErrorCode, notFound } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
+import { HAS_MONEY, MONEY } from '../common/revenue';
 
 export class UpdateUserDto {
   @IsOmittable() @IsEnum(Role) role?: Role;
@@ -145,14 +146,26 @@ export class AdminService {
 
   // ---------- Tổng quan ----------
 
-  /** Doanh thu bán trong khoảng [from, to): theo ngày thanh toán, chỉ tính đơn đang ở trạng thái PAID */
+  /**
+   * Doanh thu các chuyến chạy trong khoảng [from, to) (theo ngày xe chạy, công thức chung ở common/revenue.ts).
+   * bookings/tickets: số đơn / vé đang hợp lệ (PAID).
+   */
   private async sales(from: Date, to: Date) {
-    const [r] = await this.prisma.$queryRaw<{ revenue: bigint | null; bookings: bigint; tickets: bigint | null }[]>(Prisma.sql`
-      SELECT SUM(b.total_amount) AS revenue, COUNT(*) AS bookings,
-             SUM((SELECT COUNT(*) FROM booking_items bi WHERE bi.booking_id = b.id)) AS tickets
-      FROM bookings b JOIN payments p ON p.booking_id = b.id AND p.status = 'SUCCESS'
-      WHERE b.status = 'PAID' AND p.paid_at >= ${from} AND p.paid_at < ${to}`);
-    return { revenue: Number(r.revenue ?? 0), bookings: Number(r.bookings), tickets: Number(r.tickets ?? 0) };
+    const [r] = await this.prisma.$queryRaw<{ revenue: bigint | null; owed: bigint | null; bookings: bigint; tickets: bigint | null }[]>(Prisma.sql`
+      SELECT SUM(m.received - m.refunded) AS revenue, SUM(m.owed) AS owed,
+             COUNT(*) FILTER (WHERE b.status = 'PAID') AS bookings,
+             SUM((SELECT COUNT(*) FROM booking_items bi WHERE bi.booking_id = b.id)) FILTER (WHERE b.status = 'PAID') AS tickets
+      FROM bookings b JOIN trips t ON t.id = b.trip_id ${MONEY}
+      WHERE t.depart_at >= ${from} AND t.depart_at < ${to} AND ${HAS_MONEY}`);
+    return { revenue: Number(r.revenue ?? 0), owed: Number(r.owed ?? 0), bookings: Number(r.bookings), tickets: Number(r.tickets ?? 0) };
+  }
+
+  /** Đếm két: tiền thực nhận và tiền đã hoàn xong trong khoảng [from, to), theo lúc tiền vào / ra (không theo ngày xe chạy) */
+  private async cashFlow(from: Date, to: Date) {
+    const [r] = await this.prisma.$queryRaw<{ received: bigint | null; refunded: bigint | null }[]>(Prisma.sql`
+      SELECT (SELECT SUM(amount) FROM payments WHERE status IN ('SUCCESS', 'REFUNDED', 'REFUND_DUE') AND paid_at >= ${from} AND paid_at < ${to}) AS received,
+             (SELECT SUM(amount) FROM refunds WHERE status = 'SUCCESS' AND processed_at >= ${from} AND processed_at < ${to}) AS refunded`);
+    return { received: Number(r.received ?? 0), refunded: Number(r.refunded ?? 0) };
   }
 
   private bankPendingCount() {
@@ -221,20 +234,20 @@ export class AdminService {
     const last30 = new Date(t0.getTime() - 29 * DAY_MS);
 
     const todayTrips = { departAt: { gte: t0, lt: t1 }, status: { not: TripStatus.CANCELLED } };
-    const [sToday, sYesterday, sMonth, byDay, topRoutes, refundDue, needsRefund, pending, support, tripsToday, trips, recent, bankPending, runningNow, seatsToday, soldToday] = await Promise.all([
+    const [sToday, sYesterday, sMonth, cashToday, byDay, topRoutes, refundDue, needsRefund, pending, support, tripsToday, trips, recent, bankPending, runningNow, seatsToday, soldToday] = await Promise.all([
       this.sales(t0, t1),
       this.sales(new Date(t0.getTime() - DAY_MS), t0),
       this.sales(month, t1),
+      this.cashFlow(t0, t1),
       this.prisma.$queryRaw<{ day: string; revenue: bigint; bookings: bigint }[]>(Prisma.sql`
-        SELECT ${vnDay('p.paid_at')} AS day, SUM(b.total_amount) AS revenue, COUNT(*) AS bookings
-        FROM bookings b JOIN payments p ON p.booking_id = b.id AND p.status = 'SUCCESS'
-        WHERE b.status = 'PAID' AND p.paid_at >= ${week} AND p.paid_at < ${t1}
+        SELECT ${vnDay('t.depart_at')} AS day, SUM(m.received - m.refunded) AS revenue, COUNT(*) FILTER (WHERE b.status = 'PAID') AS bookings
+        FROM bookings b JOIN trips t ON t.id = b.trip_id ${MONEY}
+        WHERE t.depart_at >= ${week} AND t.depart_at < ${t1} AND ${HAS_MONEY}
         GROUP BY 1 ORDER BY 1`),
       this.prisma.$queryRaw<{ route: string; revenue: bigint; bookings: bigint }[]>(Prisma.sql`
-        SELECT r.origin_city || ' → ' || r.destination_city AS route, SUM(b.total_amount) AS revenue, COUNT(*) AS bookings
-        FROM bookings b JOIN payments p ON p.booking_id = b.id AND p.status = 'SUCCESS'
-             JOIN trips t ON t.id = b.trip_id JOIN routes r ON r.id = t.route_id
-        WHERE b.status = 'PAID' AND p.paid_at >= ${last30} AND p.paid_at < ${t1}
+        SELECT r.origin_city || ' → ' || r.destination_city AS route, SUM(m.received - m.refunded) AS revenue, COUNT(*) FILTER (WHERE b.status = 'PAID') AS bookings
+        FROM bookings b JOIN trips t ON t.id = b.trip_id JOIN routes r ON r.id = t.route_id ${MONEY}
+        WHERE t.depart_at >= ${last30} AND t.depart_at < ${t1} AND ${HAS_MONEY}
         GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5`),
       this.prisma.refund.aggregate({ where: { status: { in: [RefundStatus.MANUAL, RefundStatus.FAILED] } }, _count: true, _sum: { amount: true } }),
       this.prisma.booking.count({ where: { status: BookingStatus.NEEDS_REFUND } }),
@@ -271,7 +284,10 @@ export class AdminService {
     });
     return {
       today,
+      /** Doanh thu theo ngày xe chạy: chuyến hôm nay, hôm qua, từ đầu tháng tới hết hôm nay */
       sales: { today: sToday, yesterday: sYesterday, month: sMonth },
+      /** Tiền vào / ra trong ngày hôm nay (để đếm két, không theo ngày xe chạy) */
+      cashToday,
       tripsToday,
       /** Chuyến đã xuất bến nhưng chưa tới nơi */
       runningNow,
@@ -301,25 +317,33 @@ export class AdminService {
   private async periodTotals(from: Date, to: Date) {
     const trip = { departAt: { gte: from, lt: to } };
     const where = { status: BookingStatus.PAID, trip };
-    const [agg, tickets, cancelled, seats, sold, trips] = await Promise.all([
-      this.prisma.booking.aggregate({ where, _sum: { totalAmount: true, discountAmount: true }, _count: true }),
+    const [money, agg, tickets, cancelled, seats, sold, trips] = await Promise.all([
+      this.prisma.$queryRaw<{ revenue: bigint | null; refunded: bigint | null; owed: bigint | null }[]>(Prisma.sql`
+        SELECT SUM(m.received - m.refunded) AS revenue, SUM(m.refunded) AS refunded, SUM(m.owed) AS owed
+        FROM bookings b JOIN trips t ON t.id = b.trip_id ${MONEY}
+        WHERE t.depart_at >= ${from} AND t.depart_at < ${to} AND ${HAS_MONEY}`),
+      this.prisma.booking.aggregate({ where, _sum: { discountAmount: true }, _count: true }),
       this.prisma.bookingItem.count({ where: { booking: where } }),
       // Chỉ tính đơn hủy sau khi đã trả tiền (có ghi số tiền hoàn)
-      this.prisma.booking.aggregate({ where: { status: BookingStatus.CANCELLED, refundAmount: { not: null }, trip }, _count: true, _sum: { refundAmount: true } }),
+      this.prisma.booking.count({ where: { status: BookingStatus.CANCELLED, refundAmount: { not: null }, trip } }),
       this.prisma.tripSeat.count({ where: { trip } }),
       this.prisma.tripSeat.count({ where: { trip, status: TripSeatStatus.SOLD } }),
       this.prisma.trip.count({ where: trip }),
     ]);
     return {
       trips,
-      revenue: agg._sum.totalAmount ?? 0,
+      /** Tiền thực nhận − tiền đã hoàn xong (gồm phí hủy nhà xe giữ lại) */
+      revenue: Number(money[0].revenue ?? 0),
+      /** Tiền đã hoàn xong cho khách */
+      refunded: Number(money[0].refunded ?? 0),
+      /** Còn nợ khách: phải hoàn nhưng chưa trả xong */
+      owed: Number(money[0].owed ?? 0),
       discount: agg._sum.discountAmount ?? 0,
       bookings: agg._count,
       tickets,
       occupancy: pct(sold, seats),
-      cancelled: cancelled._count,
-      refunded: cancelled._sum.refundAmount ?? 0,
-      cancelRate: pct(cancelled._count, cancelled._count + agg._count),
+      cancelled,
+      cancelRate: pct(cancelled, cancelled + agg._count),
     };
   }
 
@@ -331,33 +355,35 @@ export class AdminService {
     const prevFrom = new Date(from.getTime() * 2 - to.getTime());
     const comparable = q.to <= vnYmd(new Date());
 
-    /** Gộp theo một cột. Tiền lấy từ đơn (đã trừ giảm giá) nên tổng các dòng bằng doanh thu. */
+    /** Gộp theo một cột, cùng công thức doanh thu nên tổng các dòng bằng doanh thu. Số đơn / vé: đơn đang hợp lệ. */
     const groupBy = (col: string) =>
-      this.prisma.$queryRaw<{ name: string; revenue: bigint; bookings: bigint; tickets: bigint }[]>(Prisma.sql`
-        SELECT ${Prisma.raw(col)} AS name, SUM(b.total_amount) AS revenue, COUNT(*) AS bookings,
-               SUM((SELECT COUNT(*) FROM booking_items bi WHERE bi.booking_id = b.id)) AS tickets
-        FROM bookings b JOIN trips t ON t.id = b.trip_id JOIN routes r ON r.id = t.route_id JOIN operators o ON o.id = r.operator_id
-             LEFT JOIN payments p ON p.booking_id = b.id AND p.status = 'SUCCESS'
-        WHERE b.status = 'PAID' AND t.depart_at >= ${from} AND t.depart_at < ${to}
+      this.prisma.$queryRaw<{ name: string; revenue: bigint; owed: bigint; bookings: bigint; tickets: bigint | null }[]>(Prisma.sql`
+        SELECT ${Prisma.raw(col)} AS name, SUM(m.received - m.refunded) AS revenue, SUM(m.owed) AS owed,
+               COUNT(*) FILTER (WHERE b.status = 'PAID') AS bookings,
+               SUM((SELECT COUNT(*) FROM booking_items bi WHERE bi.booking_id = b.id)) FILTER (WHERE b.status = 'PAID') AS tickets
+        FROM bookings b JOIN trips t ON t.id = b.trip_id JOIN routes r ON r.id = t.route_id JOIN operators o ON o.id = r.operator_id ${MONEY}
+        WHERE t.depart_at >= ${from} AND t.depart_at < ${to} AND ${HAS_MONEY}
         GROUP BY 1 ORDER BY 2 DESC, 1`);
-    const num = (rows: { name: string; revenue: bigint; bookings: bigint; tickets: bigint }[]) =>
-      rows.map((x) => ({ name: x.name, revenue: Number(x.revenue), bookings: Number(x.bookings), tickets: Number(x.tickets) }));
+    const num = (rows: { name: string; revenue: bigint; owed: bigint; bookings: bigint; tickets: bigint | null }[]) =>
+      rows.map((x) => ({ name: x.name, revenue: Number(x.revenue), owed: Number(x.owed), bookings: Number(x.bookings), tickets: Number(x.tickets ?? 0) }));
 
-    const [total, previous, byDay, byRoute, byOperator, byProvider, byChannel, trips] = await Promise.all([
+    const [total, previous, byDay, byRoute, byOperator, byProvider, byChannel, byTrip, trips] = await Promise.all([
       this.periodTotals(from, to),
       comparable ? this.periodTotals(prevFrom, from) : null,
       groupBy(vnDay('t.depart_at').sql),
       groupBy("r.origin_city || ' → ' || r.destination_city"),
       groupBy('o.name'),
-      groupBy("COALESCE(p.provider, 'khac')"),
+      groupBy("COALESCE(m.provider, 'khac')"),
       // Kênh bán: tại quầy, hoặc online chia theo nguồn website / ứng dụng
       groupBy("CASE WHEN b.channel = 'COUNTER' THEN 'COUNTER' ELSE COALESCE(b.source::text, 'WEB') END"),
+      groupBy('t.id::text'),
       this.prisma.trip.findMany({
         where: { departAt: { gte: from, lt: to } },
         include: { route: true, bus: true, tripSeats: { select: { status: true } } },
         orderBy: { departAt: 'asc' },
       }),
     ]);
+    const money = new Map(num(byTrip).map((x) => [Number(x.name), x]));
     const tripRows = trips.map((t) => {
       const seats = t.tripSeats.length;
       const sold = t.tripSeats.filter((s) => s.status === TripSeatStatus.SOLD).length;
@@ -370,6 +396,8 @@ export class AdminService {
         sold,
         total: seats,
         occupancy: pct(sold, seats),
+        revenue: money.get(t.id)?.revenue ?? 0,
+        owed: money.get(t.id)?.owed ?? 0,
       };
     });
     return {
@@ -399,14 +427,15 @@ export class AdminService {
     sum.addRows([
       { k: 'Từ ngày', v: s.from },
       { k: 'Đến ngày', v: s.to },
-      { k: 'Doanh thu (VNĐ)', v: s.revenue },
+      { k: 'Doanh thu (VNĐ) = tiền nhận − đã hoàn', v: s.revenue },
+      { k: 'Đã hoàn xong cho khách (VNĐ)', v: s.refunded },
+      { k: 'Còn nợ khách (VNĐ)', v: s.owed },
       { k: 'Tổng giảm giá (VNĐ)', v: s.discount },
       { k: 'Số đơn đã thanh toán', v: s.bookings },
       { k: 'Số vé (ghế) đã bán', v: s.tickets },
       { k: 'Số chuyến', v: s.trips },
       { k: 'Tỉ lệ lấp đầy trung bình (%)', v: s.occupancy },
       { k: 'Đơn hủy sau khi thanh toán', v: s.cancelled },
-      { k: 'Tiền hoàn cho đơn hủy (VNĐ)', v: s.refunded },
       { k: 'Tỉ lệ hủy (%)', v: s.cancelRate },
     ]);
     head(sum);
@@ -421,7 +450,7 @@ export class AdminService {
     const extra = (
       [
         ['Theo nhà xe', 'Nhà xe', s.byOperator, {}],
-        ['Theo phương thức', 'Phương thức thanh toán', s.byProvider, { mock: 'Cổng giả lập', vnpay: 'VNPay', cash: 'Tiền mặt', khac: 'Khác' }],
+        ['Theo phương thức', 'Phương thức thanh toán', s.byProvider, { mock: 'Cổng giả lập', vnpay: 'VNPay', cash: 'Tiền mặt', bank: 'Chuyển khoản', khac: 'Khác' }],
         ['Theo kênh bán', 'Kênh bán', s.byChannel, { WEB: 'Website', APP: 'Ứng dụng', COUNTER: 'Tại quầy' }],
       ] as [string, string, typeof s.byOperator, Record<string, string>][]
     ).map(([title, header, rows, label]) => {
@@ -445,6 +474,8 @@ export class AdminService {
       { header: 'Đã bán', key: 'sold', width: 9 },
       { header: 'Tổng ghế', key: 'total', width: 9 },
       { header: 'Lấp đầy (%)', key: 'occupancy', width: 11 },
+      { header: 'Doanh thu (VNĐ)', key: 'revenue', width: 16 },
+      { header: 'Còn nợ khách (VNĐ)', key: 'owed', width: 16 },
     ];
     t.addRows(
       s.tripRows.map((x) => ({
@@ -454,6 +485,7 @@ export class AdminService {
     );
     head(t);
     for (const ws of [sum, d, r, ...extra]) ws.getColumn(2).numFmt = '#,##0';
+    for (const c of [8, 9]) t.getColumn(c).numFmt = '#,##0';
     return Buffer.from(await wb.xlsx.writeBuffer());
   }
 }

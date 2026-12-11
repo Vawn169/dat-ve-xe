@@ -164,4 +164,5 @@ npm run test:concurrency
 
 - Chạy thử VNPay với tài khoản sandbox thật (gồm cả việc mở lại link thanh toán đã tạo).
 - Chạy thử lệnh hoàn tiền VNPay với tài khoản sandbox thật. Hoàn tiền tự động đã làm (commit `e8de8eb`): hủy vé, hủy chuyến, đổi vé rẻ hơn, trả thừa đều tự tạo yêu cầu hoàn và gửi cổng, lỗi thì tự thử lại; tiền mặt/chuyển khoản do nhân viên trả tay rồi xác nhận. Phần gọi API hoàn tiền VNPay viết theo tài liệu, mới kiểm bằng phản hồi giả.
-- Lỗ hổng `npm audit` còn lại ở backend: `@nestjs/core` (cần lên NestJS 11) và `glob` (qua `exceljs`), mức trung bình. Các thư viện khác đã vá (commit `5485842`).
+- Lỗ hổng `npm audit` còn lại ở backend: `@nestjs/core` (mức trung bình, chỉ ảnh hưởng endpoint `@Sse` mà web không dùng; cần lên NestJS 11). Chuỗi `exceljs` (`unzipper`, `glob`) đã ép lên bản vá bằng `overrides`. Chi tiết trong `DEPLOY.md` mục 9.
+- **Nhà xe hiện không đón/trả khách giữa đường: KHÔNG tạo điểm dừng loại `BOTH`.** Bán theo chặng đã có nhưng còn 3 chỗ chưa sửa, chỉ ảnh hưởng tuyến có điểm `BOTH`: vé/PDF/email và email nhắc lịch ghi giờ đầu tuyến thay vì giờ đón của khách; giữ ghế (Redis) không phân biệt chặng nên hai chặng không chồng nhau vẫn chặn nhau lúc đang giữ; hạn hủy/đổi tính theo giờ xuất bến đầu tuyến. Phải sửa 3 chỗ này trước khi bật đón/trả giữa đường.

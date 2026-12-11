@@ -6,7 +6,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ApiError, api, download } from '../api';
 import { SeatSelector } from '../components/SeatSelector';
 import { TicketCard, TicketQr } from '../components/TicketCard';
-import { GENDER, channelLabel, fmtDateTime, fmtTime, money, vnToday } from '../format';
+import { GENDER, channelLabel, fmtDateTime, fmtTime, money, vnToday, vnYmd } from '../format';
 import { message } from '../notify';
 import type { Booking, PickedSeats } from '../types';
 
@@ -200,7 +200,7 @@ export function CounterSale() {
   return (
     <div>
       <div className="toolbar">
-        <DatePicker id="counter-date" value={dayjs(date)} allowClear={false} onChange={(d) => d && (setDate(d.format('YYYY-MM-DD')), setTripId(null), setPicked(null))} format="DD/MM/YYYY" />
+        <DatePicker id="counter-date" value={dayjs(date)} allowClear={false} disabledDate={(d) => d.isBefore(dayjs(vnToday()), 'day')} onChange={(d) => d && (setDate(d.format('YYYY-MM-DD')), setTripId(null), setPicked(null))} format="DD/MM/YYYY" />
         <Select
           id="counter-trip"
           style={{ minWidth: 'min(360px, 100%)', flex: 1 }}
@@ -287,9 +287,24 @@ export function CheckIn() {
   const checkin = async (raw: string) => {
     const c = raw.trim();
     if (!c) return;
+    if (!tripId) {
+      // Chưa chọn chuyến: tìm vé, tự chọn đúng ngày + chuyến của vé, nhân viên kiểm tra rồi bấm xác nhận lần nữa
+      try {
+        const b = await api<Booking>(`/bookings/${encodeURIComponent(c.replace(/^DVX\|/i, ''))}`);
+        setDate(vnYmd(b.trip.departAt));
+        setTripId(b.trip.id);
+        setLast({
+          ok: false,
+          text: `Vé ${b.code} thuộc chuyến ${fmtDateTime(b.trip.departAt)} · ${b.trip.originCity} → ${b.trip.destinationCity} · ${b.trip.plateNumber}. Đã chọn chuyến này, kiểm tra rồi bấm "Xác nhận lên xe".`,
+        });
+      } catch (e) {
+        setLast({ ok: false, text: errMsg(e, 'Không tìm thấy vé') });
+      }
+      return;
+    }
     try {
-      // Gửi chuyến đang soát: vé của chuyến khác bị backend từ chối (WRONG_TRIP), không bị ghi nhầm là đã lên xe
-      const r = await api<{ alreadyCheckedIn: boolean; ticket: Booking }>('/staff/checkin', { method: 'POST', body: { code: c, tripId: tripId ?? undefined } });
+      // Bắt buộc gửi chuyến đang soát: vé chuyến khác (WRONG_TRIP) hoặc không chạy hôm nay (CHECKIN_NOT_OPEN) bị từ chối
+      const r = await api<{ alreadyCheckedIn: boolean; ticket: Booking }>('/staff/checkin', { method: 'POST', body: { code: c, tripId } });
       const t = r.ticket;
       setLast({
         ok: !r.alreadyCheckedIn,
@@ -344,7 +359,7 @@ export function CheckIn() {
     <div>
       <div className="toolbar">
         <DatePicker id="check-date" value={dayjs(date)} allowClear={false} onChange={(d) => d && (setDate(d.format('YYYY-MM-DD')), setTripId(null))} format="DD/MM/YYYY" />
-        <Select id="check-trip" style={{ minWidth: 'min(360px, 100%)', flex: 1 }} placeholder="Chọn chuyến để xem danh sách" loading={!trips} value={tripId ?? undefined} onChange={setTripId} allowClear options={(trips ?? []).map((t) => ({ value: t.id, label: tripLabel(t) }))} />
+        <Select id="check-trip" style={{ minWidth: 'min(360px, 100%)', flex: 1 }} placeholder="Chọn chuyến cần soát vé" loading={!trips} value={tripId ?? undefined} onChange={setTripId} allowClear options={(trips ?? []).map((t) => ({ value: t.id, label: tripLabel(t) }))} />
       </div>
       <section className="card checkin-box">
         <h3>Soát vé lên xe</h3>
@@ -359,6 +374,7 @@ export function CheckIn() {
             </button>
           )}
         </div>
+        {!tripId && <p className="hint checkin-need-trip">Chọn chuyến ở trên, hoặc nhập mã vé để tự tìm chuyến của vé. Chỉ soát được vé của chuyến đang chọn, trong ngày xe chạy.</p>}
         {!canScan && <p className="hint">Trình duyệt này chưa hỗ trợ quét QR trực tiếp; nhập mã in dưới mã QR trên vé.</p>}
         {scanning && <video ref={videoRef} className="scan-video" muted playsInline />}
         {last && <Alert type={last.ok ? 'success' : 'warning'} showIcon message={last.text} style={{ marginTop: 12 }} />}
